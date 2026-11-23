@@ -1,0 +1,58 @@
+{
+  "mode": "KillSwitch",
+  "proxyPort": 7897,
+  "intervalMs": 400,
+  "clashGuard": true,
+  "kill": false,
+  "region": "us",
+  "apps": [
+    {
+      "enabled": true,
+      "name": "Antigravity",
+      "process": "Antigravity.exe",
+      "path": "",
+      "group": "Auto",
+      "note": "Electron 主进程"
+    },
+    {
+      "enabled": true,
+      "name": "Antigravity LS",
+      "process": "language_server.exe",
+      "path": "",
+      "group": "Auto",
+      "note": "Go 语言服务（实际发起 API 请求）"
+    },
+    {
+      "enabled": true,
+      "name": "Claude",
+      "process": "claude.exe",
+      "path": "",
+      "group": "Anthropic",
+      "note": "Claude Desktop"
+    },
+    {
+      "enabled": true,
+      "name": "ChatGPT",
+      "process": "ChatGPT.exe",
+      "path": "",
+      "group": "OpenAI",
+      "note": "OpenAI 桌面端"
+    },
+    {
+      "enabled": true,
+      "name": "Codex",
+      "process": "Codex.exe",
+      "path": "",
+      "group": "OpenAI",
+      "note": "Codex 桌面端"
+    },
+    {
+      "enabled": true,
+      "name": "Cursor",
+      "process": "Cursor.exe",
+      "path": "",
+      "group": "General",
+      "note": "Cursor IDE"
+    }
+  ]
+}

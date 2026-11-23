@@ -1,0 +1,11 @@
+*.bak
+*.bak-*
+*.aegbak
+*.log
+*.jsonl
+apps.json
+state.json
+watch.pid
+cn-cidr.txt
+.DS_Store
+Thumbs.db
