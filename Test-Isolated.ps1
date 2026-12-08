@@ -224,6 +224,7 @@ try {
     'PASS state persistence, Watch health and log filters'
   }
   . ([scriptblock]::Create((Get-Definitions 'AgentEgressGuard.Gui.ps1' @('Get-DirectStatus','Render-GlobalList'))))
+  function Get-ScrollViewer { $null }
   $conn=[pscustomobject]@{RemoteAddress='198.18.0.8';RemotePort=443;LocalAddress='198.18.0.1';LocalPort=55123}
   $key='douyin.exe|198.18.0.1|55123|443'
   $kinds=@{'198.18.0.8'='TUN'; '2409:8c04:1004::15f'='Unknown'; '8.8.8.8'='Direct'}
