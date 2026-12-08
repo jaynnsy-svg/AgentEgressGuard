@@ -1,0 +1,33 @@
+# Subscriptions & Clash runtime configs
+*.yaml
+*.yml
+profiles/
+
+# Credentials, secrets & local state
+*.env
+*.key
+*.pem
+*.pfx
+*secret*
+*token*
+*credential*
+apps.json
+state.json
+
+# Runtime logs, locks & temp files
+*.log
+*.jsonl
+*.pid
+*.tmp
+.aeg-apply.lock
+
+# Backups & archived backups
+*.bak
+*.backup
+*.ui-backup-*
+*.tmp.backup
+archive/backups/
+
+# Tooling cache
+.stitch/
+*.bak-*
