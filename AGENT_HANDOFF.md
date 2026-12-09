@@ -358,3 +358,43 @@ VPS 按此前授权仅允许 120.229.133.62/32 到 142.11.223.79:28443/tcp，限
 实际监控进程为 PID 61820，状态持续更新，熔断规则为 0 条。任务注册后另有 PID 62924 按调度模式等待接管。未通过主动停止 Watch 或重新登录测试恢复。
 
 GUI 在「启动监视」旁提供「登录自启」开关，仅切换现有计划任务的登录触发器，保留异常退出重试设置。任务不存在或被禁用时，开关不可用。已离线核对开关和 XAML，收尾时未在生产环境切换。
+
+---
+
+## 三十四、2026-12-09 稳定版本基线（第 1–4 批完成与重启验收）
+
+### 1. Git 基线与归档治理
+
+- **仓库位置**：`C:\Users\Administrator.DESKTOP-1URK52R\Documents\deepseek-harness\default-workspace\AgentEgressGuard`（本地 `master` 分支，未配置远程仓库）。
+- **基线提交**：
+  - `47e53fb`：`chore: archive legacy scripts and initialize clean baseline`
+  - `cb18eae`：`test: add Get-ScrollViewer stub to Test-Isolated.ps1`
+  - `acb8b60`：`test: check selected DataGrid contrast and archive Test-RemovalButtons`
+- **忽略边界（`.gitignore`）**：排除订阅与运行配置（`*.yaml`、`*.yml`、`profiles/`）、凭据与本地状态（`*.env`、`*.key`、`*.pem`、`*.pfx`、`*secret*`、`*token*`、`*credential*`、`apps.json`、`state.json`）、运行日志与锁（`*.log`、`*.jsonl`、`*.pid`、`*.tmp`、`.aeg-apply.lock`）、备份（`*.bak`、`*.bak-*`、`*.backup`、`*.ui-backup-*`、`*.tmp.backup`、`archive/backups/`）及 `.stitch/`。
+- **归档目录**：`archive/legacy/`（`35` 个无调用旧脚本，含 `Test-RemovalButtons.ps1`；其中 `EgressHardening.ps1`、`EgressDaemon.ps1` 首行已加 `AEG-ARCHIVED-ABORT` 禁跑拦截）与 `archive/backups/`（`11` 个历史备份）。
+
+### 2. 第 1–4 批核心改动摘要
+
+- **第 1 批**：Store/MSIX 空路径与过期路径解析（`Resolve-CheckedAppPath`）、共享子进程状态细分（`覆盖待确认` / `异常`）、GUI 选中行前景色可读性、Hyper-V 同名网卡换 GUID 自动检测与重建。
+- **第 2 批**：`Enable-KillSwitchTrip` 日志去重与 `-SkipPipeClose`、`Invoke-Pipe` 异步读写超时与 UTF-8 分块拼接、`Test-ClashOutlet` 双 DoH 探测（双失败才熔断，连续 2 次健康恢复）。
+- **第 3 批**：助手升级四阶段迁移（`child-block` → Clash 与 `sUUDHodyOelH.js` 单源同步校验 → `child-nic` → 确认旧路径脱离运行 `/rules` 与 `aegRules` 后回收旧防火墙规则）、保留同名应用手工 `DIRECT` 首条匹配、区分直接节点（如 `Claude -> US-CDN-Backup`）与 AEG 代理组、提交前复核扩展脚本路径/哈希/归属。
+- **第 4 批**：归档旧脚本与备份、初始化 Git、`Test-Batch1.ps1` 改为校验选中文字与背景 WCAG 对比度（`>= 4.5`）。
+
+### 3. 重启后只读验收（2026-12-09 16:08 UTC+8）
+
+- **Watch 自启**：计划任务 `AgentEgressGuard Watch` 状态 `Running`（`16:02:42` 启动，`PID 17756`），开机后自动完成 `nic-update` 网卡硬锁同步；最新心跳 `08:07:57Z`，`tripped=False`、`tripRules=0`、`childScanOk=True`、`childBlocked=8`、`childBlockFailed=0`、`childUncoveredExt=0`、`fwOk=True`。
+- **防火墙覆盖**：`ActiveStore` 共 `15` 条规则（`7` 条主程序 `AEG nic-lock` + `8` 条在用 `AEG child-*`），`7` 个受管主程序全部通过 `Resolve-CheckedAppPath` 与 `Test-CheckedAppFirewallRule`。
+- **Clash 与直连**：`Get-ClashHealth` `safe=True`、`mode=rule`、`tunActive=True`、`leakConns=0`；`PROXY` 保持 `US-VPS-Direct`，4 个 AI 专用组均为 `US-CDN-Backup`，`claude.exe` 直指 `US-CDN-Backup`；`WeChat.exe`、`Weixin.exe`、`douyin.exe`、`douyin_tray.exe` 首条匹配均为 `DIRECT`。
+- **离线回归**：隔离副本 6 套回归（`Test-Isolated.ps1`、`Test-PackageUpgrade.ps1`、`Test-Upgrades.ps1`、`Test-Batch1.ps1`、`Test-Batch2.ps1`、`Test-Batch3.ps1`）全部通过。
+
+### 4. 备份与回滚方法
+
+- **备份目录（含 `manifest.json` SHA-256 清单）**：
+  - 第 1 批前：`C:\Users\Administrator.DESKTOP-1URK52R\.gemini\antigravity\scratch\AgentEgressGuard-prod-backup-20261209-013825`
+  - 第 2 批前：`C:\Users\Administrator.DESKTOP-1URK52R\.gemini\antigravity\scratch\AgentEgressGuard-prod-backup-batch2-20261209-023543`
+  - 第 3 批前：`C:\Users\Administrator.DESKTOP-1URK52R\.gemini\antigravity\scratch\AgentEgressGuard-prod-backup-pre-batch3-20261209-024440`
+  - 第 3 批部署前（全量脚本 + Clash 配置与脚本 + `apps.json`）：`C:\Users\Administrator.DESKTOP-1URK52R\.gemini\antigravity\scratch\AgentEgressGuard-prod-backup-batch3-20261209-053500`
+- **回滚步骤**：
+  1. **代码回滚**：使用 `git checkout <commit>` 或按对应备份目录的 `manifest.json` 核对 SHA-256 后恢复脚本。
+  2. **Clash 与订阅脚本回滚**：从 `AgentEgressGuard-prod-backup-batch3-20261209-053500` 恢复 `profiles.yaml`、`clash-verge.yaml`、`R0c1XNGTqHbQ.yaml`、`sUUDHodyOelH.js`、`apps.json` 并校验 SHA-256；运行 `verge-mihomo.exe -t` 通过后，经命名管道 `PUT /configs?force=true` 热重载。
+  3. **Watch 接管与核对**：停止 `watch.pid` 对应进程，执行 `Start-ScheduledTask -TaskName 'AgentEgressGuard Watch'` 拉起守护，确认 `state.json` 心跳正常、`tripped=False` 且 `ActiveStore` 规则覆盖完整。
