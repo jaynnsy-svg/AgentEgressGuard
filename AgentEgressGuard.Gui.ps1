@@ -890,6 +890,17 @@ $xaml = @'
                 <Grid Margin="0,0,0,12">
                   <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="160"/>
+                    <ColumnDefinition Width="260"/>
+                    <ColumnDefinition Width="Auto"/>
+                  </Grid.ColumnDefinitions>
+                  <TextBlock Grid.Column="0" Text="指定 Clash 默认出口节点" FontSize="12.5" FontWeight="SemiBold" Foreground="#14161A" VerticalAlignment="Center"/>
+                  <ComboBox x:Name="cboSetEgressNode" Grid.Column="1" Margin="0,0,8,0"/>
+                  <Button x:Name="btnSetRefreshNodes" Grid.Column="2" Style="{StaticResource PillBtn}" Content="刷新节点" Padding="10,5"/>
+                </Grid>
+
+                <Grid Margin="0,0,0,12">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="160"/>
                     <ColumnDefinition Width="120"/>
                     <ColumnDefinition Width="120"/>
                     <ColumnDefinition Width="100"/>
@@ -907,6 +918,7 @@ $xaml = @'
 
                 <WrapPanel>
                   <Button x:Name="btnSaveSettings" Style="{StaticResource PillBtn}" Background="#0B0C0E" Foreground="#FFFFFF" FontWeight="SemiBold" Content="保存设置" Padding="16,8" Margin="0,0,10,8"/>
+                  <Button x:Name="btnSettingsApplyClash" Style="{StaticResource PillBtn}" Background="#176748" Foreground="#FFFFFF" FontWeight="SemiBold" Content="保存并写入 Clash" Padding="14,8" Margin="0,0,10,8"/>
                   <Button x:Name="btnSettingsScan" Style="{StaticResource PillBtn}" Content="一键扫描并勾选 AI 软件" Padding="14,8" Margin="0,0,10,8"/>
                   <Button x:Name="btnOpenDataDir" Style="{StaticResource PillBtn}" Content="打开配置与日志目录" Padding="14,8" Margin="0,0,10,8"/>
                 </WrapPanel>
@@ -1048,6 +1060,9 @@ $btnSupplyRefresh = $window.FindName('btnSupplyRefresh')
 $txtSupplySummary = $window.FindName('txtSupplySummary')
 $cboSetMode       = $window.FindName('cboSetMode')
 $cboSetRegion     = $window.FindName('cboSetRegion')
+$cboSetEgressNode = $window.FindName('cboSetEgressNode')
+$btnSetRefreshNodes = $window.FindName('btnSetRefreshNodes')
+$btnSettingsApplyClash = $window.FindName('btnSettingsApplyClash')
 $txtSetPort       = $window.FindName('txtSetPort')
 $txtSetInterval   = $window.FindName('txtSetInterval')
 $chkSetClashGuard = $window.FindName('chkSetClashGuard')
@@ -1436,9 +1451,69 @@ function Refresh-SupplyView {
   $txtSupplySummary.Text = "已就绪 $okCnt / $($cards.Count) 项 · 未安装项目可直接跳转官网或一键拉取"
 }
 
+function Refresh-SettingsNodes {
+  $cboSetEgressNode.Items.Clear()
+  $seen = New-Object 'System.Collections.Generic.HashSet[string]'
+  $autoIt = New-Object System.Windows.Controls.ComboBoxItem
+  $autoIt.Content = '自动按地区匹配（默认）'; $autoIt.Tag = ''
+  [void]$cboSetEgressNode.Items.Add($autoIt)
+  [void]$seen.Add('')
+  $excludeRe = '香港|HK|台湾|臺灣|TW|澳门|MO|剩余流量|套餐到期|距离下次重置|Emby|官网|群组|邀请|直连|DIRECT|REJECT'
+  $added = $false
+  try {
+    $pj = Get-ClashJson '/proxies'
+    if ($pj -and $pj.proxies) {
+      foreach ($k in $pj.proxies.PSObject.Properties.Name) {
+        $t = [string]$pj.proxies.$k.type
+        if ($t -in @('Selector','URLTest','Fallback','LoadBalance','Direct','Reject','RejectDrop','Pass','Compatible')) { continue }
+        if ($k -match $excludeRe) { continue }
+        if ($seen.Add($k)) {
+          $it = New-Object System.Windows.Controls.ComboBoxItem
+          $it.Content = $k; $it.Tag = $k
+          [void]$cboSetEgressNode.Items.Add($it)
+          $added = $true
+        }
+      }
+    }
+  } catch { }
+  if (-not $added) {
+    try {
+      $rtYaml = Join-Path $env:APPDATA 'io.github.clash-verge-rev.clash-verge-rev\clash-verge.yaml'
+      if (Test-Path -LiteralPath $rtYaml) {
+        $inP = $false
+        foreach ($l in [IO.File]::ReadAllLines($rtYaml, [Text.Encoding]::UTF8)) {
+          $tl = $l.Trim()
+          if ($tl -eq 'proxies:') { $inP = $true; continue }
+          if ($tl -match '^(proxy-groups|rules|rule-providers|dns|tun):') { $inP = $false; continue }
+          if ($inP -and $tl -match '^-\s*(?:\{\s*)?name:\s*([''"]?)([^''",}]+)\1') {
+            $n = $matches[2].Trim()
+            if ($n -and $n -notmatch $excludeRe -and $seen.Add($n)) {
+              $it = New-Object System.Windows.Controls.ComboBoxItem
+              $it.Content = $n; $it.Tag = $n
+              [void]$cboSetEgressNode.Items.Add($it)
+            }
+          }
+        }
+      }
+    } catch { }
+  }
+  $curNode = if ($cfg.PSObject.Properties['egressNode'] -and $cfg.egressNode) { [string]$cfg.egressNode } else { '' }
+  if ($curNode -and $seen.Add($curNode)) {
+    $it = New-Object System.Windows.Controls.ComboBoxItem
+    $it.Content = "$curNode (已保存)"; $it.Tag = $curNode
+    [void]$cboSetEgressNode.Items.Add($it)
+  }
+  $selIdx = 0
+  for ($i = 0; $i -lt $cboSetEgressNode.Items.Count; $i++) {
+    if ([string]$cboSetEgressNode.Items[$i].Tag -eq $curNode) { $selIdx = $i; break }
+  }
+  $cboSetEgressNode.SelectedIndex = $selIdx
+}
+
 function Refresh-SettingsView {
   $cboSetMode.SelectedIndex = $cboMode.SelectedIndex
   $cboSetRegion.SelectedIndex = $cboRegion.SelectedIndex
+  Refresh-SettingsNodes
   $txtSetPort.Text = $txtPort.Text
   $txtSetInterval.Text = $txtInterval.Text
   $chkSetClashGuard.IsChecked = [bool]$cfg.clashGuard
@@ -2046,21 +2121,42 @@ $btnSupplyScan.Add_Click({ Show-ScanAiDialog })
 $btnSettingsScan.Add_Click({ Show-ScanAiDialog })
 $btnOpenDataDir.Add_Click({ try { Start-Process explorer.exe $script:DataDir } catch { [System.Windows.MessageBox]::Show($_.Exception.Message, '错误') | Out-Null } })
 
+$btnSetRefreshNodes.Add_Click({ Refresh-SettingsNodes; Init-ExitSelector; $txtSettingsStatus.Text = '已从当前 Clash 订阅刷新节点列表 · ' + (Get-Date -Format 'HH:mm:ss') })
+
+function Save-SettingsCore {
+  $cboMode.SelectedIndex = $cboSetMode.SelectedIndex
+  $cboRegion.SelectedIndex = $cboSetRegion.SelectedIndex
+  $txtPort.Text = $txtSetPort.Text
+  $txtInterval.Text = $txtSetInterval.Text
+  $chkKill.IsChecked = [bool]$chkSetKill.IsChecked
+  $cfg.clashGuard = [bool]$chkSetClashGuard.IsChecked
+  $pickedNode = if ($cboSetEgressNode.SelectedItem) { [string]$cboSetEgressNode.SelectedItem.Tag } else { '' }
+  $cfg | Add-Member -NotePropertyName egressNode -NotePropertyValue $pickedNode -Force
+  if ($chkSetAutoStart.IsChecked -ne $chkWatchLogon.IsChecked) {
+    $chkWatchLogon.IsChecked = [bool]$chkSetAutoStart.IsChecked
+  }
+  $btnSave.RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+}
+
 $btnSaveSettings.Add_Click({
   try {
-    $cboMode.SelectedIndex = $cboSetMode.SelectedIndex
-    $cboRegion.SelectedIndex = $cboSetRegion.SelectedIndex
-    $txtPort.Text = $txtSetPort.Text
-    $txtInterval.Text = $txtSetInterval.Text
-    $chkKill.IsChecked = [bool]$chkSetKill.IsChecked
-    $cfg.clashGuard = [bool]$chkSetClashGuard.IsChecked
-    if ($chkSetAutoStart.IsChecked -ne $chkWatchLogon.IsChecked) {
-      $chkWatchLogon.IsChecked = [bool]$chkSetAutoStart.IsChecked
-    }
-    $btnSave.RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+    Save-SettingsCore
     $txtSettingsStatus.Text = '设置已保存 · ' + (Get-Date -Format 'HH:mm:ss')
   } catch {
     $txtSettingsStatus.Text = '保存失败: ' + $_.Exception.Message
+  }
+})
+
+$btnSettingsApplyClash.Add_Click({
+  try {
+    Save-SettingsCore
+    $r = Invoke-PanelApply Apply
+    $txtSettingsStatus.Text = '已保存并写入 Clash · ' + (Get-Date -Format 'HH:mm:ss')
+    [System.Windows.MessageBox]::Show(($r -join [Environment]::NewLine), '写入 Clash 规则') | Out-Null
+    Update-State
+  } catch {
+    $txtSettingsStatus.Text = '写入失败: ' + $_.Exception.Message
+    [System.Windows.MessageBox]::Show($_.Exception.Message, '错误') | Out-Null
   }
 })
 

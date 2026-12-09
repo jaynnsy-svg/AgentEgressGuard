@@ -38,6 +38,7 @@ function Get-DefaultConfig {
     clashGuard = $true
     kill       = $false
     region     = 'us'
+    egressNode = ''
     apps       = @($autoApps)
   }
 }
@@ -63,12 +64,14 @@ function Load-Config {
     }
   }
   if (-not $raw.region) { $raw | Add-Member -NotePropertyName region -NotePropertyValue 'us' -Force }
+  if (-not $raw.PSObject.Properties['egressNode']) { $raw | Add-Member -NotePropertyName egressNode -NotePropertyValue '' -Force }
   return $raw
 }
 
 function Save-Config($cfg) {
   $reg = if ($cfg.region) { [string]$cfg.region } else { 'us' }
   $cg  = if ($cfg.PSObject.Properties['clashGuard']) { [bool]$cfg.clashGuard } else { $true }
+  $en  = if ($cfg.PSObject.Properties['egressNode'] -and $cfg.egressNode) { ([string]$cfg.egressNode).Trim() } else { '' }
   $obj = [ordered]@{
     mode       = [string]$cfg.mode
     proxyPort  = [int]$cfg.proxyPort
@@ -76,6 +79,7 @@ function Save-Config($cfg) {
     clashGuard = $cg
     kill       = [bool]$cfg.kill
     region     = $reg
+    egressNode = $en
     apps       = @()
   }
   foreach ($a in $cfg.apps) {

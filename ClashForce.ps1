@@ -154,8 +154,20 @@ function Pick-GroupNames {
   return $pick
 }
 
+function Get-ConfiguredEgressNode {
+  try {
+    $c = if ($PendingConfig) { $PendingConfig } elseif (Test-Path -LiteralPath $toolCfg) { Get-Content -Raw -LiteralPath $toolCfg -Encoding UTF8 | ConvertFrom-Json } else { $null }
+    if ($c -and $c.PSObject.Properties['egressNode'] -and $c.egressNode) {
+      return ([string]$c.egressNode).Trim()
+    }
+  } catch { }
+  return ''
+}
+
 function Get-EgressCandidates {
   if ($EgressNodes -and $EgressNodes.Count -gt 0) { return @($EgressNodes) }
+  $pinnedNode = Get-ConfiguredEgressNode
+  if ($pinnedNode) { return @($pinnedNode) }
   $raw = Invoke-Pipe "GET" "/proxies" ""
   $all = @()
   try {
@@ -345,21 +357,22 @@ function Get-CanonicalRuleSpecs($apps, [string[]]$childPaths = @()) {
   return $list.ToArray()
 }
 
-function Remove-AegBlocks($lines, $apps, [string[]]$childPaths, [switch]$RemoveOnly, [string[]]$retiredChildPaths = @()) {
+function Remove-AegBlocks($lines, $apps, [string[]]$childPaths, [switch]$RemoveOnly, [string[]]$retiredChildPaths = @(), [switch]$RefreshGroups) {
   $names = @($apps | ForEach-Object { [string]$_.process })
   $pinnedPaths = @($apps | Where-Object { $_.process -match '^(Antigravity|language_server)(\.exe)?$' } | ForEach-Object { [string]$_.path })
   $allChildPaths = @($childPaths + $retiredChildPaths | Where-Object { $_ } | Sort-Object -Unique)
   $paths = @($pinnedPaths + $allChildPaths)
   $aegGroups = @($GEM_GROUP, $OAI_GROUP, $AGROUP, $GEN_GROUP, $CN_GROUP)
+  $stripGroups = [bool]($RemoveOnly -or $RefreshGroups)
   $inside = $false
   $insideGroup = $false
   foreach ($line in $lines) {
     $rule = $line.Trim().TrimStart('-').Trim().Trim("'", '"')
     if ($rule -eq $RB) { $inside = $true; continue }
     if ($rule -eq $RE) { $inside = $false; continue }
-    if ($RemoveOnly -and $rule -eq $GB) { $insideGroup = $true; continue }
-    if ($RemoveOnly -and $rule -eq $GE) { $insideGroup = $false; continue }
-    if ($RemoveOnly -and $insideGroup) { continue }
+    if ($stripGroups -and $rule -eq $GB) { $insideGroup = $true; continue }
+    if ($stripGroups -and $rule -eq $GE) { $insideGroup = $false; continue }
+    if ($stripGroups -and $insideGroup) { continue }
     if ($inside -and $rule -match '^(?:AND,\(\()?PROCESS-(NAME|PATH),([^,()]+)(?=[,)])') {
       $kind = $matches[1]
       $value = $matches[2].Replace("''", "'")
@@ -534,7 +547,9 @@ function Patch-File([string]$path, [switch]$RemoveOnly, [string[]]$childPaths = 
   $original = [IO.File]::ReadAllLines($path, [Text.Encoding]::UTF8)
   $validTargets = @(Get-FileProxyTargets $original)
   $apps = @(Get-ManagedApps $validTargets)
-  $lines = @(Remove-AegBlocks $original $apps $childPaths -RemoveOnly:$RemoveOnly -retiredChildPaths:$retiredChildPaths)
+  $hasExplicitNode = [bool](($EgressNodes -and $EgressNodes.Count -gt 0) -or ((Get-Command Get-ConfiguredEgressNode -CommandType Function -ErrorAction SilentlyContinue) -and (Get-ConfiguredEgressNode)))
+  $lines = @(Remove-AegBlocks $original $apps $childPaths -RemoveOnly:$RemoveOnly -retiredChildPaths:$retiredChildPaths -RefreshGroups:$hasExplicitNode)
+  if ($hasExplicitNode -and -not $RemoveOnly) { $validTargets = @(Get-FileProxyTargets $lines) }
   if ($RemoveOnly) {
     [IO.File]::WriteAllText($path, (($lines -join $NL) + $NL), (New-Object Text.UTF8Encoding($false)))
     return "cleaned"
