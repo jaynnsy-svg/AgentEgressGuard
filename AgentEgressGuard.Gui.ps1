@@ -1192,9 +1192,6 @@ function Init-ExitSelector {
   $presets = @(
     @{ label = 'Auto (AI自动归类)'; value = 'Auto' },
     @{ label = 'CN 直连 (国内软件绕过TUN防卡顿)'; value = 'CN 直连' },
-    @{ label = 'US-CDN-Backup (美国家宽 168.158.135.87)'; value = 'US-CDN-Backup' },
-    @{ label = 'US-VPS-Direct (VPS直出 142.11.223.79)'; value = 'US-VPS-Direct' },
-    @{ label = 'US-Hysteria2-Direct (Hy2直出 142.11.223.79)'; value = 'US-Hysteria2-Direct' },
     @{ label = 'DIRECT (强制本地直连)'; value = 'DIRECT' },
     @{ label = 'Anthropic (Claude固定出口组)'; value = 'Anthropic' },
     @{ label = 'OpenAI (OpenAI专用出口组)'; value = 'OpenAI' },
@@ -1208,10 +1205,10 @@ function Init-ExitSelector {
     $it.Tag = $pr.value
     [void]$cboAppExit.Items.Add($it)
   }
+  $addedDynamic = $false
   try {
-    $pxRaw = Invoke-ClashPipe 'GET' '/proxies' ''
-    if ($pxRaw) {
-      $pj = $pxRaw | ConvertFrom-Json
+    $pj = Get-ClashJson '/proxies'
+    if ($pj -and $pj.proxies) {
       foreach ($k in $pj.proxies.PSObject.Properties.Name) {
         $t = [string]$pj.proxies.$k.type
         if ($t -in @('Selector','URLTest','Fallback','LoadBalance','Direct','Reject','RejectDrop','Pass','Compatible')) { continue }
@@ -1220,10 +1217,39 @@ function Init-ExitSelector {
           $it.Content = $k
           $it.Tag = $k
           [void]$cboAppExit.Items.Add($it)
+          $addedDynamic = $true
         }
       }
     }
   } catch { }
+  if (-not $addedDynamic) {
+    try {
+      $rtYaml = Join-Path $env:APPDATA 'io.github.clash-verge-rev.clash-verge-rev\clash-verge.yaml'
+      if (Test-Path -LiteralPath $rtYaml) {
+        $inProxies = $false
+        foreach ($l in [IO.File]::ReadAllLines($rtYaml, [Text.Encoding]::UTF8)) {
+          $tl = $l.Trim()
+          if ($tl -eq 'proxies:') { $inProxies = $true; continue }
+          if ($tl -match '^(proxy-groups|rules|rule-providers|dns|tun):') { $inProxies = $false; continue }
+          if ($inProxies -and $tl -match '^-\s*(?:\{\s*)?name:\s*([''"]?)([^''",}]+)\1') {
+            $n = $matches[2].Trim()
+            if ($n -and $seen.Add($n)) {
+              $it = New-Object System.Windows.Controls.ComboBoxItem
+              $it.Content = $n; $it.Tag = $n
+              [void]$cboAppExit.Items.Add($it)
+            }
+          }
+        }
+      }
+    } catch { }
+  }
+  foreach ($a in $cfg.apps) {
+    if ($a.PSObject.Properties['group'] -and $a.group -and $seen.Add([string]$a.group)) {
+      $it = New-Object System.Windows.Controls.ComboBoxItem
+      $it.Content = [string]$a.group; $it.Tag = [string]$a.group
+      [void]$cboAppExit.Items.Add($it)
+    }
+  }
   $cboAppExit.SelectedIndex = 0
 }
 Init-ExitSelector

@@ -313,7 +313,10 @@ console.log(JSON.stringify({ once, twice }));
       'Get-ClashConfigHash','Apply-All'
     ))))
 
-    # 4a. Custom user script is never overwritten
+    # 4a. Custom user script is never overwritten, while Clash Verge 2-arg template IS managed
+    $twoArgJs = "// Define main function (script entry)`nfunction main(config, profileName) {`n  return config;`n}"
+    Set-Content -LiteralPath $scriptFile -Value $twoArgJs -Encoding UTF8
+    Assert (Test-ManagedScriptOwnership $scriptFile) 'Clash Verge 2-arg default template not recognized'
     $customJs = "// My custom user script`nfunction main(config) { return config; }"
     Set-Content -LiteralPath $scriptFile -Value $customJs -Encoding UTF8
     Assert (-not (Test-ManagedScriptOwnership $scriptFile)) 'Custom script claimed by AEG'

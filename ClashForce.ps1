@@ -310,7 +310,7 @@ function Test-ManagedScriptOwnership([string]$scriptPath) {
   $txt = [IO.File]::ReadAllText($scriptPath, [Text.Encoding]::UTF8).Trim()
   if (-not $txt) { return $true }
   if ($txt.StartsWith('// AgentEgressGuard')) { return $true }
-  if ($txt -match '^function\s+main\s*\(\s*config\s*\)\s*\{\s*return\s+config\s*;?\s*\}\s*$') { return $true }
+  if ($txt -match '^(?://\s*Define\s+main\s+function(?:\s*\(script\s+entry\))?\s*\r?\n\s*)?function\s+main\s*\(\s*config(?:\s*,\s*\w+)?\s*\)\s*\{\s*return\s+config\s*;?\s*\}\s*$') { return $true }
   return $false
 }
 

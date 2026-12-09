@@ -27,11 +27,12 @@
    cd AgentEgressGuard
    powershell -NoProfile -ExecutionPolicy Bypass -File .\Test-Isolated.ps1
    ```
-3. **生成本机受管清单**：双击 `AgentEgressGuard.vbs` 启动 GUI，使用「扫描已安装」或「添加应用」确认受管 AI 软件及出口，保存后生成 `%LOCALAPPDATA%\AgentEgressGuard\apps.json`（仓库排除该本机文件）。
+3. **生成本机受管清单**：双击 `AgentEgressGuard.vbs` 启动 GUI，点击「扫描已安装」勾选本机 AI 软件（或手动添加），在出口下拉框选择 `Auto` 或**当前订阅中实际可用的节点/组**，点击「保存清单」生成 `%LOCALAPPDATA%\AgentEgressGuard\apps.json`（仓库排除该本机文件）。
 4. **注入 Clash 规则与增强脚本**：管理员 PowerShell 运行 `.\ClashForce.ps1 -Action Apply -Region us`。
-   - **订阅增强脚本说明**：仅当 Clash Verge 当前订阅在 `profiles.yaml` 中绑定了空白、默认透传或带 `// AgentEgressGuard` 标记的 `option.script` 时，`ClashForce.ps1` 才会同步写入单源 `.js`（订阅刷新后自动补回规则）；若未绑定或已有用户自定义 `.js`，会安全跳过不覆盖。
-5. **启动 Watch 常驻**：运行 `AgentEgressGuard-Watch.vbs`（或按下方配置计划任务开机自启）。
-   - **首次 `cn-cidr.txt`**：若本机无 `%LOCALAPPDATA%\AgentEgressGuard\cn-cidr.txt`，首次启动会尝试从 GitHub raw 下载；若直连拉取超时，可先走代理下载后手动放入该路径。
+   - **订阅增强脚本说明**：仅当 Clash Verge 当前订阅在 `profiles.yaml` 中绑定了空白、Clash Verge 默认透传模板（含 `// Define main function (script entry)` 与单/双参数 `main(config[, profileName])`）或带 `// AgentEgressGuard` 标记的 `option.script` 时，`ClashForce.ps1` 才会同步写入单源 `.js`（订阅刷新后自动补回规则）；若未绑定或已有用户自定义 `.js`，会安全跳过不覆盖。
+5. **应用防火墙规则（启动 Watch 前必做）**：在 GUI「守门总览」点击 **「应用规则」**（或管理员 PowerShell 运行 `.\guard-cli.ps1 -Action Apply`），为已启用应用下发 `AEG nic-lock` 防火墙规则；未下发规则前直接启动 Watch 会一直等待就绪。
+6. **启动 Watch 常驻**：运行 `AgentEgressGuard-Watch.vbs`（或按下方配置计划任务开机自启）。
+   - **首次 `cn-cidr.txt`**：若本机无 `%LOCALAPPDATA%\AgentEgressGuard\cn-cidr.txt`，首次启动会尝试从 GitHub raw 下载；若直连拉取超时，可先走代理下载后手动放入该路径，或在 GUI「文件补给站」点击在线拉取。
 
 配置与日志：`%LOCALAPPDATA%\AgentEgressGuard`
 - `apps.json` 受管应用清单（GUI 里改的就是它）
