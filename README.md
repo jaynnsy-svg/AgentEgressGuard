@@ -8,13 +8,30 @@
 
 | 文件 | 作用 |
 |---|---|
-| `AgentEgressGuard.cmd` / `.vbs` | 双击启动（wscript 无黑窗拉起并自动提权到管理员） |
-| `AgentEgressGuard.Gui.ps1` | 图形界面 + 监视宿主（`-Watch` 内部参数） |
-| `Guard.Core.ps1` | 内核：配置、CN 网段匹配、防火墙规则、监视循环、TUN 检测 |
+| `AgentEgressGuard.cmd` / `.vbs` | 双击启动 GUI（wscript 无黑窗拉起并自动提权到管理员） |
+| `AgentEgressGuard-Watch.vbs` | Watch 守护进程无黑窗启动器（调用 `guard-cli.ps1 -Action Watch -Scheduled`） |
+| `AgentEgressGuard.Gui.ps1` | 图形界面（调用 `Guard.Panel.ps1`） |
+| `Guard.Core.ps1` | 内核：配置、CN 网段匹配、防火墙规则、子进程接管与回收、监视循环、TUN/DoH 检测 |
+| `Guard.Panel.ps1` | 面板状态检查与受保护启动校验 |
 | `guard-cli.ps1` | 命令行等价入口 |
-| `ClashForce.ps1` | 把**按进程的分流规则**注入 Clash Verge（Gemini / OpenAI / Anthropic 三个专用出口组 + CN 与 UDP 拦截），写前 `mihomo -t` 校验、失败自动回滚 |
-| `Antigravity-Proxy.cmd` | 仅让 Antigravity 进程树走 `127.0.0.1:7897` 的独立启动脚本 |
-| `README.md` / `踩坑清单与守则.md` | 文档 |
+| `ClashForce.ps1` | 把**按进程的分流规则**注入 Clash Verge（支持与订阅增强 `.js` 脚本单源同步），写前 `mihomo -t` 校验、失败自动回滚 |
+| `Test-*.ps1` | 离线隔离回归测试套件（`Test-Isolated.ps1`、`Test-Batch1..3.ps1` 等） |
+| `README.md` / `踩坑清单与守则.md` / `AGENT_HANDOFF.md` | 使用说明、踩坑记录与版本交接文档（历史一次性脚本已归档至 `archive/legacy/`） |
+
+## 快速部署（新机器从 GitHub 克隆后）
+
+1. **前置条件**：Windows 10/11（PowerShell 5.1）、管理员权限、已安装并运行 **Clash Verge Rev**（可用订阅，建议开启 **TUN 模式** + `rule` 模式）。
+2. **克隆与离线自检**（可选，零副作用）：
+   ```powershell
+   git clone https://github.com/jaynnsy-svg/AgentEgressGuard.git
+   cd AgentEgressGuard
+   powershell -NoProfile -ExecutionPolicy Bypass -File .\Test-Isolated.ps1
+   ```
+3. **生成本机受管清单**：双击 `AgentEgressGuard.vbs` 启动 GUI，使用「扫描已安装」或「添加应用」确认受管 AI 软件及出口，保存后生成 `%LOCALAPPDATA%\AgentEgressGuard\apps.json`（仓库排除该本机文件）。
+4. **注入 Clash 规则与增强脚本**：管理员 PowerShell 运行 `.\ClashForce.ps1 -Action Apply -Region us`。
+   - **订阅增强脚本说明**：仅当 Clash Verge 当前订阅在 `profiles.yaml` 中绑定了空白、默认透传或带 `// AgentEgressGuard` 标记的 `option.script` 时，`ClashForce.ps1` 才会同步写入单源 `.js`（订阅刷新后自动补回规则）；若未绑定或已有用户自定义 `.js`，会安全跳过不覆盖。
+5. **启动 Watch 常驻**：运行 `AgentEgressGuard-Watch.vbs`（或按下方配置计划任务开机自启）。
+   - **首次 `cn-cidr.txt`**：若本机无 `%LOCALAPPDATA%\AgentEgressGuard\cn-cidr.txt`，首次启动会尝试从 GitHub raw 下载；若直连拉取超时，可先走代理下载后手动放入该路径。
 
 配置与日志：`%LOCALAPPDATA%\AgentEgressGuard`
 - `apps.json` 受管应用清单（GUI 里改的就是它）
@@ -148,7 +165,7 @@ verge-mihomo.exe -t -d "$env:APPDATA\io.github.clash-verge-rev.clash-verge-rev" 
 ## 开机自启（可选）
 
 ```powershell
-schtasks /Create /TN "AgentEgressGuard" /SC ONLOGON /RL HIGHEST /F /TR "powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File C:\path\AgentEgressGuard\AgentEgressGuard.Gui.ps1 -Watch"
+schtasks /Create /TN "AgentEgressGuard Watch" /SC ONLOGON /RL HIGHEST /F /TR "wscript.exe //B //Nologo \"C:\path\AgentEgressGuard\AgentEgressGuard-Watch.vbs\""
 ```
 
 ## 当前落地状态（2026-11-22）
