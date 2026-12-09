@@ -10,13 +10,27 @@ $script:StatePath  = Join-Path $script:DataDir 'state.json'
 $script:HereDir    = Split-Path -Parent $MyInvocation.MyCommand.Path
 New-Item -ItemType Directory -Force -Path $script:DataDir | Out-Null
 
-$script:DefaultApps = @(
-  [pscustomobject]@{ enabled = $true; name = 'Antigravity';    process = 'Antigravity.exe';     path = ''; group = 'Auto'; note = 'Electron 主进程' },
-  [pscustomobject]@{ enabled = $true; name = 'Antigravity LS'; process = 'language_server.exe'; path = ''; group = 'Auto'; note = 'Go 语言服务，真正调 API 的' },
-  [pscustomobject]@{ enabled = $true; name = 'ChatGPT';        process = 'ChatGPT.exe';         path = ''; group = 'Auto'; note = 'OpenAI 桌面版' }
-)
+$script:DefaultApps = @()
 
 function Get-DefaultConfig {
+  $autoApps = @()
+  try {
+    if (Get-Command Get-InstalledCandidates -CommandType Function -ErrorAction SilentlyContinue) {
+      foreach ($c in @(Get-InstalledCandidates)) {
+        if ($c.process -match '^(Antigravity|language_server|ChatGPT|Codex|codex|claude|ego)(\.exe)?$' -and
+            $c.path -and (Test-Path -LiteralPath $c.path -PathType Leaf)) {
+          $autoApps += [pscustomobject]@{
+            enabled = $true
+            name    = [string]$c.name
+            process = [string]$c.process
+            path    = [string]$c.path
+            group   = 'Auto'
+            note    = [string]$c.note
+          }
+        }
+      }
+    }
+  } catch { }
   [pscustomobject]@{
     mode       = 'KillSwitch'
     proxyPort  = 7897
@@ -24,7 +38,7 @@ function Get-DefaultConfig {
     clashGuard = $true
     kill       = $false
     region     = 'us'
-    apps       = $script:DefaultApps
+    apps       = @($autoApps)
   }
 }
 
@@ -1625,6 +1639,7 @@ function Get-InstalledCandidates {
   Add-Cand 'Antigravity LS' 'language_server.exe' (Join-Path $la 'Programs\antigravity\resources\bin\language_server.exe') 'Go 语言服务'
   Add-Cand 'ChatGPT'        'ChatGPT.exe'         (Join-Path $la 'Programs\ChatGPT\ChatGPT.exe') 'OpenAI 桌面版（安装器版）'
   Add-Cand 'Claude'         'claude.exe'          (Join-Path $la 'AnthropicClaude\claude.exe') 'Claude Desktop'
+  Add-Cand 'ego'            'ego.exe'             (Join-Path ${env:ProgramFiles} 'Citro Labs\ego lite\Application\ego.exe') 'ego-lite 浏览器'
   Add-Cand 'Cursor'         'Cursor.exe'          (Join-Path $la 'Programs\cursor\Cursor.exe') 'Cursor'
   Add-Cand 'Windsurf'       'Windsurf.exe'        (Join-Path $la 'Programs\Windsurf\Windsurf.exe') 'Windsurf'
   Add-Cand 'Qoder'          'Qoder.exe'           (Join-Path $la 'Programs\Qoder\Qoder.exe') 'Qoder'

@@ -659,6 +659,7 @@ function Get-ChildFirewallPaths {
 }
 
 function Apply-All([switch]$RemoveOnly) {
+  if (-not (Test-Path -LiteralPath $BASE)) { throw '未检测到 Clash Verge Rev，请先在「文件补给站」安装 Clash Verge 并导入订阅。' }
   $lock = [IO.File]::Open((Join-Path $BASE '.aeg-apply.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
   $files = @()
   $scriptEntry = $null
@@ -666,8 +667,9 @@ function Apply-All([switch]$RemoveOnly) {
   $reloadAttempted = $false
   try {
     $prof = Get-CurrentProfile
-    if (-not $prof) { throw '找不到当前订阅配置' }
+    if (-not $prof) { throw '未检测到 Clash 订阅配置，请先在 Clash Verge 导入并激活订阅。' }
     $rt = Join-Path $BASE 'clash-verge.yaml'
+    if (-not (Test-Path -LiteralPath $rt)) { throw '未找到 Clash 运行配置 clash-verge.yaml，请先启动一次 Clash Verge。' }
     $allChildPaths = @(Get-NetFirewallRule -PolicyStore ActiveStore -Group AgentEgressGuard -ErrorAction SilentlyContinue |
       Where-Object { $_.DisplayName -match '^AEG child-(block|nic) ' -and $_.Enabled -eq 'True' -and $_.Action -eq 'Block' -and $_.Direction -eq 'Outbound' } |
       Get-NetFirewallApplicationFilter | Select-Object -ExpandProperty Program -Unique |

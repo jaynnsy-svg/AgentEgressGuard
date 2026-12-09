@@ -257,6 +257,8 @@ $xaml = @'
           <Button x:Name="btnTabOverview" Style="{StaticResource TabPill}" Background="#0B0C0E" Foreground="#FFFFFF" FontWeight="Bold" Content="守门总览"/>
           <Button x:Name="btnTabApps" Style="{StaticResource TabPill}" Content="受管应用"/>
           <Button x:Name="btnHealth" Style="{StaticResource TabPill}" Content="健康检查"/>
+          <Button x:Name="btnTabSupply" Style="{StaticResource TabPill}" Content="文件补给站"/>
+          <Button x:Name="btnTabSettings" Style="{StaticResource TabPill}" Content="设置"/>
           <Button x:Name="btnTabLogs" Style="{StaticResource TabPill}" Content="审计日志" Margin="0"/>
         </StackPanel>
 
@@ -280,6 +282,8 @@ $xaml = @'
         <Grid.RowDefinitions>
           <RowDefinition x:Name="rowWorkspace" Height="*"/>
           <RowDefinition x:Name="rowHealth" Height="0"/>
+          <RowDefinition x:Name="rowSupply" Height="0"/>
+          <RowDefinition x:Name="rowSettings" Height="0"/>
           <RowDefinition x:Name="rowLogs" Height="46"/>
         </Grid.RowDefinitions>
 
@@ -788,8 +792,132 @@ $xaml = @'
           </ScrollViewer>
         </Grid>
 
+        <!-- 文件补给站独立视图 -->
+        <Grid x:Name="cardSupply" Grid.Row="2" Visibility="Collapsed" Margin="0,0,0,10">
+          <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+          </Grid.RowDefinitions>
+          <Border Grid.Row="0" Background="#FFFFFF" BorderBrush="#EEF1F6" BorderThickness="1" CornerRadius="18" Padding="20,16" Margin="0,0,0,12" Effect="{StaticResource CardShadow}">
+            <DockPanel>
+              <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button x:Name="btnSupplyScan" Style="{StaticResource PillBtn}" Background="#0B0C0E" Foreground="#FFFFFF" FontWeight="SemiBold" Content="一键扫描 AI 软件" Margin="0,0,8,0"/>
+                <Button x:Name="btnSupplyRefresh" Style="{StaticResource PillBtn}" Content="刷新检测"/>
+              </StackPanel>
+              <StackPanel>
+                <TextBlock Text="文件补给站" FontSize="18" FontWeight="Bold" Foreground="#0E1013"/>
+                <TextBlock x:Name="txtSupplySummary" Text="代理底座、AI 客户端与离线数据一键检测与直达" FontSize="12" Foreground="#525866" Margin="0,3,0,0"/>
+              </StackPanel>
+            </DockPanel>
+          </Border>
+          <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+            <ItemsControl x:Name="lstSupplyCards">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate><UniformGrid Columns="3"/></ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <Border Background="#FFFFFF" BorderBrush="#EEF1F6" BorderThickness="1" CornerRadius="18" Padding="16,14" Margin="0,0,10,10" Effect="{StaticResource CardShadow}">
+                    <Grid>
+                      <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                      </Grid.RowDefinitions>
+                      <DockPanel Grid.Row="0">
+                        <Border DockPanel.Dock="Right" Background="{Binding BadgeBg}" CornerRadius="9" Padding="8,3" VerticalAlignment="Center">
+                          <TextBlock Text="{Binding BadgeText}" FontSize="11" FontWeight="SemiBold" Foreground="{Binding BadgeFg}"/>
+                        </Border>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                          <Border Background="#F2F4F8" CornerRadius="7" Padding="6,2" Margin="0,0,7,0">
+                            <TextBlock Text="{Binding Category}" FontSize="10.5" FontWeight="SemiBold" Foreground="#525866"/>
+                          </Border>
+                          <TextBlock Text="{Binding Title}" FontSize="14" FontWeight="Bold" Foreground="#0E1013" VerticalAlignment="Center"/>
+                        </StackPanel>
+                      </DockPanel>
+                      <StackPanel Grid.Row="1" Margin="0,10,0,12">
+                        <TextBlock Text="{Binding Desc}" FontSize="11.5" Foreground="#525866" TextWrapping="Wrap"/>
+                        <TextBlock Text="{Binding SubPath}" FontFamily="Consolas, Microsoft YaHei UI" FontSize="10.5" Foreground="#666D7A" TextTrimming="CharacterEllipsis" Margin="0,6,0,0"/>
+                      </StackPanel>
+                      <DockPanel Grid.Row="2">
+                        <Button DockPanel.Dock="Right" Style="{StaticResource PillBtn}" Background="{Binding BtnBg}" Foreground="{Binding BtnFg}" FontWeight="SemiBold" Content="{Binding ActionText}" Tag="{Binding ActionTag}" Padding="12,6"/>
+                        <TextBlock Text="{Binding SourceNote}" FontSize="11" Foreground="#666D7A" VerticalAlignment="Center"/>
+                      </DockPanel>
+                    </Grid>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
+        </Grid>
+
+        <!-- 设置独立视图 -->
+        <Grid x:Name="cardSettings" Grid.Row="3" Visibility="Collapsed" Margin="0,0,0,10">
+          <Border Background="#FFFFFF" BorderBrush="#EEF1F6" BorderThickness="1" CornerRadius="20" Padding="24,20" Effect="{StaticResource CardShadow}">
+            <ScrollViewer VerticalScrollBarVisibility="Auto">
+              <StackPanel MaxWidth="680" HorizontalAlignment="Left">
+                <TextBlock Text="守护与系统设置" FontSize="18" FontWeight="Bold" Foreground="#0E1013"/>
+                <TextBlock Text="配置默认守门模式、代理端口、Clash 守护与新机 AI 软件扫描" FontSize="12" Foreground="#525866" Margin="0,4,0,16"/>
+
+                <Grid Margin="0,0,0,12">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="160"/>
+                    <ColumnDefinition Width="220"/>
+                  </Grid.ColumnDefinitions>
+                  <TextBlock Grid.Column="0" Text="默认守门模式" FontSize="12.5" FontWeight="SemiBold" Foreground="#14161A" VerticalAlignment="Center"/>
+                  <ComboBox x:Name="cboSetMode" Grid.Column="1" SelectedIndex="0">
+                    <ComboBoxItem Content="KillSwitch（推荐闭环）"/>
+                    <ComboBoxItem Content="Guard（仅监测）"/>
+                    <ComboBoxItem Content="Lock（纯代理硬锁）"/>
+                  </ComboBox>
+                </Grid>
+
+                <Grid Margin="0,0,0,12">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="160"/>
+                    <ColumnDefinition Width="220"/>
+                  </Grid.ColumnDefinitions>
+                  <TextBlock Grid.Column="0" Text="Clash 出口地区偏好" FontSize="12.5" FontWeight="SemiBold" Foreground="#14161A" VerticalAlignment="Center"/>
+                  <ComboBox x:Name="cboSetRegion" Grid.Column="1" SelectedIndex="0">
+                    <ComboBoxItem Content="美国 (us)"/>
+                    <ComboBoxItem Content="日本 (jp)"/>
+                    <ComboBoxItem Content="新加坡 (sg)"/>
+                    <ComboBoxItem Content="美日 (us_jp)"/>
+                    <ComboBoxItem Content="全部 (all)"/>
+                  </ComboBox>
+                </Grid>
+
+                <Grid Margin="0,0,0,12">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="160"/>
+                    <ColumnDefinition Width="120"/>
+                    <ColumnDefinition Width="120"/>
+                    <ColumnDefinition Width="100"/>
+                  </Grid.ColumnDefinitions>
+                  <TextBlock Grid.Column="0" Text="本地代理端口 / 采样(ms)" FontSize="12.5" FontWeight="SemiBold" Foreground="#14161A" VerticalAlignment="Center"/>
+                  <TextBox x:Name="txtSetPort" Grid.Column="1" Text="7897" Padding="8,5" Margin="0,0,8,0"/>
+                  <TextBox x:Name="txtSetInterval" Grid.Column="3" Text="400" Padding="8,5"/>
+                </Grid>
+
+                <StackPanel Margin="0,6,0,16">
+                  <CheckBox x:Name="chkSetClashGuard" Content="启用 Clash 闭环守护（规则丢失自动重注、节点故障触发保护）" Foreground="#14161A" Margin="0,0,0,8"/>
+                  <CheckBox x:Name="chkSetKill" Content="命中 CN 直连或越界时直接结束进程（不勾选则仅阻断网络）" Foreground="#14161A" Margin="0,0,0,8"/>
+                  <CheckBox x:Name="chkSetAutoStart" Content="开机登录自启 Watch 后台守护" Foreground="#14161A"/>
+                </StackPanel>
+
+                <WrapPanel>
+                  <Button x:Name="btnSaveSettings" Style="{StaticResource PillBtn}" Background="#0B0C0E" Foreground="#FFFFFF" FontWeight="SemiBold" Content="保存设置" Padding="16,8" Margin="0,0,10,8"/>
+                  <Button x:Name="btnSettingsScan" Style="{StaticResource PillBtn}" Content="一键扫描并勾选 AI 软件" Padding="14,8" Margin="0,0,10,8"/>
+                  <Button x:Name="btnOpenDataDir" Style="{StaticResource PillBtn}" Content="打开配置与日志目录" Padding="14,8" Margin="0,0,10,8"/>
+                </WrapPanel>
+                <TextBlock x:Name="txtSettingsStatus" Text="" FontSize="12" Foreground="#525866" Margin="0,8,0,0"/>
+              </StackPanel>
+            </ScrollViewer>
+          </Border>
+        </Grid>
+
         <!-- 底部紧凑悬浮审计日志条 -->
-        <Border x:Name="cardLogs" Grid.Row="2" Background="#FFFFFF" BorderBrush="#EEF1F6" BorderThickness="1" CornerRadius="16" Padding="12,7" Effect="{StaticResource CardShadow}">
+        <Border x:Name="cardLogs" Grid.Row="4" Background="#FFFFFF" BorderBrush="#EEF1F6" BorderThickness="1" CornerRadius="16" Padding="12,7" Effect="{StaticResource CardShadow}">
           <Grid>
             <Grid.RowDefinitions>
               <RowDefinition Height="Auto"/>
@@ -907,7 +1035,28 @@ if (Test-Path -LiteralPath $iconPath -PathType Leaf) {
 # ---- 绑定控件 ----
 $btnTabOverview   = $window.FindName('btnTabOverview')
 $btnTabApps       = $window.FindName('btnTabApps')
+$btnTabSupply     = $window.FindName('btnTabSupply')
+$btnTabSettings   = $window.FindName('btnTabSettings')
 $btnTabLogs       = $window.FindName('btnTabLogs')
+$rowSupply        = $window.FindName('rowSupply')
+$rowSettings      = $window.FindName('rowSettings')
+$cardSupply       = $window.FindName('cardSupply')
+$cardSettings     = $window.FindName('cardSettings')
+$lstSupplyCards   = $window.FindName('lstSupplyCards')
+$btnSupplyScan    = $window.FindName('btnSupplyScan')
+$btnSupplyRefresh = $window.FindName('btnSupplyRefresh')
+$txtSupplySummary = $window.FindName('txtSupplySummary')
+$cboSetMode       = $window.FindName('cboSetMode')
+$cboSetRegion     = $window.FindName('cboSetRegion')
+$txtSetPort       = $window.FindName('txtSetPort')
+$txtSetInterval   = $window.FindName('txtSetInterval')
+$chkSetClashGuard = $window.FindName('chkSetClashGuard')
+$chkSetKill       = $window.FindName('chkSetKill')
+$chkSetAutoStart  = $window.FindName('chkSetAutoStart')
+$btnSaveSettings  = $window.FindName('btnSaveSettings')
+$btnSettingsScan  = $window.FindName('btnSettingsScan')
+$btnOpenDataDir   = $window.FindName('btnOpenDataDir')
+$txtSettingsStatus = $window.FindName('txtSettingsStatus')
 $txtTopProxy      = $window.FindName('txtTopProxy')
 $txtTopRules      = $window.FindName('txtTopRules')
 
@@ -1197,6 +1346,80 @@ function Refresh-HealthView {
   }
 }
 
+function Get-SupplyCatalog {
+  $la = $env:LOCALAPPDATA
+  $ap = $env:APPDATA
+  $pf = ${env:ProgramFiles}
+  $vergeCfgDir = Join-Path $ap 'io.github.clash-verge-rev.clash-verge-rev'
+  $vergeExe = @((Join-Path $la 'Programs\Clash Verge\Clash Verge.exe'), (Join-Path $pf 'Clash Verge\Clash Verge.exe')) | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+  $vergeProc = Get-Process -Name 'clash-verge','verge-mihomo' -ErrorAction SilentlyContinue | Select-Object -First 1
+  $vergeInstalled = [bool]($vergeExe -or $vergeProc -or (Test-Path -LiteralPath (Join-Path $vergeCfgDir 'clash-verge.yaml')))
+
+  $cands = @()
+  try { $cands = @(Get-InstalledCandidates) } catch { }
+  $findCand = {
+    param([string]$rx)
+    ($cands | Where-Object { $_.process -match $rx -or $_.name -match $rx } | Select-Object -First 1)
+  }
+
+  $anti = & $findCand '^Antigravity\.exe$'
+  $chatgpt = & $findCand '^(ChatGPT|Codex)\.exe$'
+  $claude = & $findCand '^claude\.exe$'
+  $ego = & $findCand '^ego\.exe$'
+  $cursor = & $findCand '^Cursor\.exe$'
+  $cnReady = (Test-Path -LiteralPath $script:CnList) -and ((Get-Item $script:CnList).Length -gt 10000)
+  $sevenZip = @((Join-Path $pf '7-Zip\7zFM.exe'), (Join-Path ${env:ProgramFiles(x86)} '7-Zip\7zFM.exe')) | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | Select-Object -First 1
+
+  $makeCard = {
+    param([string]$cat, [string]$title, [string]$desc, [bool]$ok, [string]$okText, [string]$missText, [string]$subPath, [string]$sourceNote, [string]$openTarget, [string]$urlTarget, [string]$customAction, [string]$customLabel)
+    $actText = if ($customLabel -and -not $ok) { $customLabel } elseif ($ok -and $openTarget) { '打开' } else { '去官网' }
+    $actTag = if ($customAction -and -not $ok) { $customAction } elseif ($ok -and $openTarget) { "open:$openTarget" } else { "url:$urlTarget" }
+    [pscustomobject]@{
+      Category   = $cat
+      Title      = $title
+      Desc       = $desc
+      SubPath    = if ($subPath) { $subPath } else { '未在本机检测到安装路径' }
+      BadgeText  = if ($ok) { $okText } else { $missText }
+      BadgeBg    = if ($ok) { '#E8F7EE' } else { '#FFF4DE' }
+      BadgeFg    = if ($ok) { '#176A3A' } else { '#8B4C0A' }
+      BtnBg      = if ($ok -and $openTarget) { '#EEF0F3' } else { '#0B0C0E' }
+      BtnFg      = if ($ok -and $openTarget) { '#14161A' } else { '#FFFFFF' }
+      ActionText = $actText
+      ActionTag  = $actTag
+      SourceNote = $sourceNote
+    }
+  }
+
+  $vergeTarget = if ($vergeExe) { $vergeExe } elseif (Test-Path -LiteralPath $vergeCfgDir) { $vergeCfgDir } else { '' }
+  @(
+    (& $makeCard '代理底座' 'Clash Verge Rev' '核心 TUN 与进程分流底座，需先导入订阅并开启规则/TUN 模式' $vergeInstalled '已安装' '未安装' $(if ($vergeExe) { $vergeExe } else { $vergeCfgDir }) 'GitHub Releases' $vergeTarget 'https://github.com/clash-verge-rev/clash-verge-rev/releases' '' '')
+    (& $makeCard 'AI 客户端' 'Antigravity' 'Google Antigravity IDE（含 language_server Go 服务）' ($null -ne $anti) '已安装' '未安装' $(if ($anti) { $anti.path } else { '' }) '官网下载' $(if ($anti) { $anti.path } else { '' }) 'https://antigravity.google/' '' '')
+    (& $makeCard 'AI 客户端' 'ChatGPT / Codex' 'OpenAI 桌面端与 Codex CLI/App（商店版自动跟踪升级路径）' ($null -ne $chatgpt) '已安装' '未安装' $(if ($chatgpt) { $chatgpt.path } else { '' }) 'OpenAI 官网' $(if ($chatgpt) { $chatgpt.path } else { '' }) 'https://openai.com/chatgpt/download/' '' '')
+    (& $makeCard 'AI 客户端' 'Claude Desktop' 'Anthropic Claude 桌面客户端' ($null -ne $claude) '已安装' '未安装' $(if ($claude) { $claude.path } else { '' }) 'Anthropic 官网' $(if ($claude) { $claude.path } else { '' }) 'https://claude.ai/download' '' '')
+    (& $makeCard 'AI 客户端' 'ego-lite' '隔离登录 AI 网页的桌面浏览器，支持独立受管出口' ($null -ne $ego) '已安装' '未安装' $(if ($ego) { $ego.path } else { '' }) 'Citro Labs' $(if ($ego) { $ego.path } else { '' }) 'https://github.com/clash-verge-rev/clash-verge-rev/releases' '' '')
+    (& $makeCard 'AI 编辑器' 'Cursor' 'AI 代码编辑器（支持加入受管出站清单）' ($null -ne $cursor) '已安装' '未安装' $(if ($cursor) { $cursor.path } else { '' }) 'Cursor 官网' $(if ($cursor) { $cursor.path } else { '' }) 'https://www.cursor.com/downloads' '' '')
+    (& $makeCard '离线数据' 'CN 网段表 (cn-cidr)' 'Guard 模式判断国内直连 IP 所需约 7400 条网段表' $cnReady '已就绪' '未下载' $script:CnList 'GitHub Raw' $script:DataDir '' 'action:cnlist' '在线拉取')
+    (& $makeCard '辅助工具' '7-Zip' '解压绿色压缩包与安装包常用工具' ($null -ne $sevenZip) '已安装' '未安装' $sevenZip '7-Zip 官网' $sevenZip 'https://www.7-zip.org/download.html' '' '')
+  )
+}
+
+function Refresh-SupplyView {
+  $cards = @(Get-SupplyCatalog)
+  $lstSupplyCards.ItemsSource = $cards
+  $okCnt = @($cards | Where-Object { $_.BadgeText -in @('已安装','已就绪') }).Count
+  $txtSupplySummary.Text = "已就绪 $okCnt / $($cards.Count) 项 · 未安装项目可直接跳转官网或一键拉取"
+}
+
+function Refresh-SettingsView {
+  $cboSetMode.SelectedIndex = $cboMode.SelectedIndex
+  $cboSetRegion.SelectedIndex = $cboRegion.SelectedIndex
+  $txtSetPort.Text = $txtPort.Text
+  $txtSetInterval.Text = $txtInterval.Text
+  $chkSetClashGuard.IsChecked = [bool]$cfg.clashGuard
+  $chkSetKill.IsChecked = [bool]$chkKill.IsChecked
+  $chkSetAutoStart.IsChecked = [bool]$chkWatchLogon.IsChecked
+}
+
 function Set-ActiveTab([string]$tab) {
   if ($script:activeTab -ne $tab -and [System.Windows.SystemParameters]::ClientAreaAnimation) {
     $fade = [System.Windows.Media.Animation.DoubleAnimation]::new(0.76, 1, [TimeSpan]::FromMilliseconds(150))
@@ -1204,12 +1427,14 @@ function Set-ActiveTab([string]$tab) {
     $window.FindName('pageContent').BeginAnimation([System.Windows.UIElement]::OpacityProperty, $fade)
   }
   $script:activeTab = $tab
-  foreach ($tb in @($btnTabOverview, $btnTabApps, $btnHealth, $btnTabLogs)) {
+  foreach ($tb in @($btnTabOverview, $btnTabApps, $btnHealth, $btnTabSupply, $btnTabSettings, $btnTabLogs)) {
     $tb.Background = $script:BrushTabIdle; $tb.Foreground = $script:BrushMuted; $tb.FontWeight = 'Normal'
   }
   $zero = New-Object System.Windows.GridLength(0)
   $star = New-Object System.Windows.GridLength(1, [System.Windows.GridUnitType]::Star)
   $auto = [System.Windows.GridLength]::Auto
+  $cardSupply.Visibility = 'Collapsed'; $rowSupply.Height = $zero
+  $cardSettings.Visibility = 'Collapsed'; $rowSettings.Height = $zero
 
   if ($tab -eq 'overview') {
     $btnTabOverview.Background = $script:BrushDark; $btnTabOverview.Foreground = $script:BrushWhite; $btnTabOverview.FontWeight = 'Bold'
@@ -1236,6 +1461,22 @@ function Set-ActiveTab([string]$tab) {
     $cardLogs.Visibility = 'Visible'; $rowLogs.Height = New-Object System.Windows.GridLength(46)
     $txtLogPreview.Visibility = 'Visible'; $txtLog.Visibility = 'Collapsed'; $rowLogFullBody.Height = $zero
     Refresh-HealthView
+  } elseif ($tab -eq 'supply') {
+    $btnTabSupply.Background = $script:BrushDark; $btnTabSupply.Foreground = $script:BrushWhite; $btnTabSupply.FontWeight = 'Bold'
+    $threeColWorkspace.Visibility = 'Collapsed'; $rowWorkspace.Height = $zero
+    $cardHealth.Visibility = 'Collapsed'; $rowHealth.Height = $zero
+    $cardSupply.Visibility = 'Visible'; $rowSupply.Height = $star
+    $cardLogs.Visibility = 'Visible'; $rowLogs.Height = New-Object System.Windows.GridLength(46)
+    $txtLogPreview.Visibility = 'Visible'; $txtLog.Visibility = 'Collapsed'; $rowLogFullBody.Height = $zero
+    Refresh-SupplyView
+  } elseif ($tab -eq 'settings') {
+    $btnTabSettings.Background = $script:BrushDark; $btnTabSettings.Foreground = $script:BrushWhite; $btnTabSettings.FontWeight = 'Bold'
+    $threeColWorkspace.Visibility = 'Collapsed'; $rowWorkspace.Height = $zero
+    $cardHealth.Visibility = 'Collapsed'; $rowHealth.Height = $zero
+    $cardSettings.Visibility = 'Visible'; $rowSettings.Height = $star
+    $cardLogs.Visibility = 'Visible'; $rowLogs.Height = New-Object System.Windows.GridLength(46)
+    $txtLogPreview.Visibility = 'Visible'; $txtLog.Visibility = 'Collapsed'; $rowLogFullBody.Height = $zero
+    Refresh-SettingsView
   } else {
     $btnTabLogs.Background = $script:BrushDark; $btnTabLogs.Foreground = $script:BrushWhite; $btnTabLogs.FontWeight = 'Bold'
     $threeColWorkspace.Visibility = 'Collapsed'; $rowWorkspace.Height = $zero
@@ -1762,13 +2003,62 @@ $window.Add_PreviewKeyDown({
       'D1' { Set-ActiveTab 'overview'; $eventArgs.Handled = $true }
       'D2' { Set-ActiveTab 'apps'; $eventArgs.Handled = $true }
       'D3' { Set-ActiveTab 'health'; $eventArgs.Handled = $true }
-      'D4' { Set-ActiveTab 'logs'; $eventArgs.Handled = $true }
+      'D4' { Set-ActiveTab 'supply'; $eventArgs.Handled = $true }
+      'D5' { Set-ActiveTab 'settings'; $eventArgs.Handled = $true }
+      'D6' { Set-ActiveTab 'logs'; $eventArgs.Handled = $true }
     }
   }
 })
 $btnTabOverview.Add_Click({ Set-ActiveTab 'overview' })
 $btnTabApps.Add_Click({ Set-ActiveTab 'apps' })
+$btnTabSupply.Add_Click({ Set-ActiveTab 'supply' })
+$btnTabSettings.Add_Click({ Set-ActiveTab 'settings' })
 $btnTabLogs.Add_Click({ Set-ActiveTab 'logs' })
+
+$btnSupplyRefresh.Add_Click({ Refresh-SupplyView })
+$btnSupplyScan.Add_Click({ Show-ScanAiDialog })
+$btnSettingsScan.Add_Click({ Show-ScanAiDialog })
+$btnOpenDataDir.Add_Click({ try { Start-Process explorer.exe $script:DataDir } catch { [System.Windows.MessageBox]::Show($_.Exception.Message, '错误') | Out-Null } })
+
+$btnSaveSettings.Add_Click({
+  try {
+    $cboMode.SelectedIndex = $cboSetMode.SelectedIndex
+    $cboRegion.SelectedIndex = $cboSetRegion.SelectedIndex
+    $txtPort.Text = $txtSetPort.Text
+    $txtInterval.Text = $txtSetInterval.Text
+    $chkKill.IsChecked = [bool]$chkSetKill.IsChecked
+    $cfg.clashGuard = [bool]$chkSetClashGuard.IsChecked
+    if ($chkSetAutoStart.IsChecked -ne $chkWatchLogon.IsChecked) {
+      $chkWatchLogon.IsChecked = [bool]$chkSetAutoStart.IsChecked
+    }
+    $btnSave.RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+    $txtSettingsStatus.Text = '设置已保存 · ' + (Get-Date -Format 'HH:mm:ss')
+  } catch {
+    $txtSettingsStatus.Text = '保存失败: ' + $_.Exception.Message
+  }
+})
+
+$lstSupplyCards.AddHandler([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent, [System.Windows.RoutedEventHandler]{
+  param($s, $e)
+  $btn = $e.OriginalSource -as [System.Windows.Controls.Button]
+  if (-not $btn -or -not $btn.Tag) { return }
+  $tag = [string]$btn.Tag
+  try {
+    if ($tag.StartsWith('open:')) {
+      $target = $tag.Substring(5)
+      if (Test-Path -LiteralPath $target) { Start-Process $target }
+      else { [System.Windows.MessageBox]::Show("目标不存在：$target", '文件补给站') | Out-Null }
+    } elseif ($tag.StartsWith('url:')) {
+      Start-Process $tag.Substring(4)
+    } elseif ($tag -eq 'action:cnlist') {
+      Ensure-CnList -Force
+      Refresh-SupplyView
+      [System.Windows.MessageBox]::Show('CN 网段表已更新到最新。', '文件补给站') | Out-Null
+    }
+  } catch {
+    [System.Windows.MessageBox]::Show($_.Exception.Message, '文件补给站') | Out-Null
+  }
+})
 
 $btnFltAll.Add_Click({ Set-GlobalFilter 'all' })
 $btnFltCn.Add_Click({ Set-GlobalFilter 'cn' })
@@ -1988,22 +2278,96 @@ $btnDel.Add_Click({
   if ($drv -is [System.Data.DataRowView]) { $drv.Row.Delete() }
 })
 
-$btnScan.Add_Click({
+function Show-ScanAiDialog {
   try {
-    $cands = Get-InstalledCandidates
+    $cands = @(Get-InstalledCandidates)
     $existing = @{}
     foreach ($r in $table.Rows) {
       if ($r.RowState -eq 'Deleted') { continue }
       $existing[[string]$r['程序路径']] = $true; $existing[[string]$r['进程名']] = $true
     }
-    $n = 0
+    $scanItems = New-Object 'System.Collections.ObjectModel.ObservableCollection[object]'
     foreach ($c in $cands) {
-      if ($existing.ContainsKey($c.path) -or $existing.ContainsKey($c.process)) { continue }
-      [void]$table.Rows.Add($true, $c.name, $c.process, 'Auto', '○ 检测中', '-', $c.path, $c.note); $n++
+      $already = $existing.ContainsKey($c.path) -or $existing.ContainsKey($c.process)
+      $scanItems.Add([pscustomobject]@{
+        Selected = (-not $already)
+        Already  = $already
+        Status   = if ($already) { '已在清单' } else { '待添加' }
+        Name     = [string]$c.name
+        Process  = [string]$c.process
+        Path     = [string]$c.path
+        Note     = [string]$c.note
+      })
     }
-    [System.Windows.MessageBox]::Show('新增 ' + $n + ' 个候选，记得点“保存清单”。', 'AgentEgressGuard') | Out-Null
+    if ($scanItems.Count -eq 0) {
+      [System.Windows.MessageBox]::Show('本机未扫描到受支持的 AI 软件。你可在「文件补给站」下载，或使用「浏览 exe...」手动添加。', '一键扫描 AI 软件') | Out-Null
+      return
+    }
+    $dlgXaml = @"
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="一键扫描 AI 软件 — 选择要添加的项目" Width="760" Height="460"
+        WindowStartupLocation="CenterOwner" Background="#F5F7FA" FontFamily="Microsoft YaHei UI">
+  <Grid Margin="18">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="*"/>
+      <RowDefinition Height="Auto"/>
+    </Grid.RowDefinitions>
+    <StackPanel Grid.Row="0" Margin="0,0,0,12">
+      <TextBlock Text="已扫描到本机 AI 软件" FontSize="16" FontWeight="Bold" Foreground="#0E1013"/>
+      <TextBlock Text="勾选需要纳管的项目后点击「确认添加」；取消勾选的项目不会被加入清单" FontSize="12" Foreground="#525866" Margin="0,3,0,0"/>
+    </StackPanel>
+    <DataGrid x:Name="dgScan" Grid.Row="1" AutoGenerateColumns="False" CanUserAddRows="False"
+              Background="#FFFFFF" BorderBrush="#E4E8F0" BorderThickness="1" RowHeight="34"
+              GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="#EEF1F6">
+      <DataGrid.Columns>
+        <DataGridCheckBoxColumn Header="添加" Binding="{Binding Selected, UpdateSourceTrigger=PropertyChanged}" Width="56"/>
+        <DataGridTextColumn Header="状态" Binding="{Binding Status}" IsReadOnly="True" Width="76"/>
+        <DataGridTextColumn Header="名称" Binding="{Binding Name}" IsReadOnly="True" Width="130"/>
+        <DataGridTextColumn Header="进程名" Binding="{Binding Process}" IsReadOnly="True" Width="140"/>
+        <DataGridTextColumn Header="程序路径" Binding="{Binding Path}" IsReadOnly="True" Width="*"/>
+      </DataGrid.Columns>
+    </DataGrid>
+    <DockPanel Grid.Row="2" Margin="0,12,0,0">
+      <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
+        <Button x:Name="btnScanAll" Content="全选未添加" Padding="12,6" Margin="0,0,8,0"/>
+        <Button x:Name="btnScanNone" Content="全不选" Padding="12,6"/>
+      </StackPanel>
+      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+        <Button x:Name="btnScanCancel" Content="取消" Padding="14,6" Margin="0,0,8,0"/>
+        <Button x:Name="btnScanOk" Content="确认添加并保存" Background="#0B0C0E" Foreground="#FFFFFF" FontWeight="SemiBold" Padding="14,6"/>
+      </StackPanel>
+    </DockPanel>
+  </Grid>
+</Window>
+"@
+    $dlg = [Windows.Markup.XamlReader]::Load((New-Object Xml.XmlNodeReader ([xml]$dlgXaml)))
+    $dlg.Owner = $window
+    $dgScan = $dlg.FindName('dgScan')
+    $dgScan.ItemsSource = $scanItems
+    $dlg.FindName('btnScanAll').Add_Click({ foreach ($it in $scanItems) { $it.Selected = (-not $it.Already) }; $dgScan.Items.Refresh() })
+    $dlg.FindName('btnScanNone').Add_Click({ foreach ($it in $scanItems) { $it.Selected = $false }; $dgScan.Items.Refresh() })
+    $dlg.FindName('btnScanCancel').Add_Click({ $dlg.DialogResult = $false; $dlg.Close() })
+    $dlg.FindName('btnScanOk').Add_Click({ $dlg.DialogResult = $true; $dlg.Close() })
+    if ($dlg.ShowDialog() -eq $true) {
+      $added = 0
+      foreach ($it in $scanItems) {
+        if (-not $it.Selected -or $it.Already) { continue }
+        if ($existing.ContainsKey($it.Path) -or $existing.ContainsKey($it.Process)) { continue }
+        [void]$table.Rows.Add($true, $it.Name, $it.Process, 'Auto', '○ 检测中', '-', $it.Path, $it.Note)
+        $existing[$it.Path] = $true; $existing[$it.Process] = $true
+        $added++
+      }
+      if ($added -gt 0) {
+        $btnSave.RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+      }
+      [System.Windows.MessageBox]::Show("已添加 $added 个选中项目。", '一键扫描 AI 软件') | Out-Null
+    }
   } catch { [System.Windows.MessageBox]::Show($_.Exception.Message, '错误') | Out-Null }
-})
+}
+
+$btnScan.Add_Click({ Show-ScanAiDialog })
 
 $btnPick.Add_Click({
   $dlg = New-Object System.Windows.Forms.OpenFileDialog
