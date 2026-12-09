@@ -1353,7 +1353,7 @@ function Refresh-HealthView {
     $liveFallbackNote = ''
     if ([string]$checks['Watch'] -ne '监控中') {
       # Watch 未运行时做一次只读实时探测，避免「重新全面体检」全显示待确认
-      $portAlive = Test-ProxyPort (Get-SafePort)
+      $portAlive = Test-ProxyAlive (Get-SafePort)
       $checks['proxyAlive'] = if ($portAlive) { '通过' } else { '异常' }
       $ch = Get-ClashHealth $cfg
       $checks['pipeOk'] = if ($ch.pipeOk) { '通过' } else { '异常' }
