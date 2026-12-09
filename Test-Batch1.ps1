@@ -32,10 +32,26 @@ try {
         $rowStyle = $win.Resources[[System.Windows.Controls.DataGridRow]]
         $cellStyle = $win.Resources[[System.Windows.Controls.DataGridCell]]
         Assert ($rowStyle -and $cellStyle) 'DataGridRow/Cell styles missing'
+        $rowBg = $rowStyle.Triggers[0].Setters | Where-Object { $_.Property.Name -eq 'Background' } | Select-Object -First 1
         $rowFg = $rowStyle.Triggers[0].Setters | Where-Object { $_.Property.Name -eq 'Foreground' } | Select-Object -First 1
+        $cellBg = $cellStyle.Triggers[0].Setters | Where-Object { $_.Property.Name -eq 'Background' } | Select-Object -First 1
         $cellFg = $cellStyle.Triggers[0].Setters | Where-Object { $_.Property.Name -eq 'Foreground' } | Select-Object -First 1
-        Assert ($rowFg.Value.Color.ToString() -eq '#FF1D1D1F') "DataGridRow IsSelected Foreground=$($rowFg.Value.Color)"
-        Assert ($cellFg.Value.Color.ToString() -eq '#FF1D1D1F') "DataGridCell IsSelected Foreground=$($cellFg.Value.Color)"
+        Assert ($rowBg -and $rowFg -and $cellBg -and $cellFg) 'DataGridRow/Cell IsSelected Background/Foreground setters missing'
+        function Get-RelLum($col) {
+          $vals = @($col.R, $col.G, $col.B) | ForEach-Object {
+            $s = $_ / 255.0
+            if ($s -le 0.03928) { $s / 12.92 } else { [Math]::Pow(($s + 0.055) / 1.055, 2.4) }
+          }
+          0.2126 * $vals[0] + 0.7152 * $vals[1] + 0.0722 * $vals[2]
+        }
+        function Get-ContrastRatio($c1, $c2) {
+          $l1 = Get-RelLum $c1; $l2 = Get-RelLum $c2
+          ([Math]::Max($l1, $l2) + 0.05) / ([Math]::Min($l1, $l2) + 0.05)
+        }
+        $rowRatio = Get-ContrastRatio $rowFg.Value.Color $rowBg.Value.Color
+        $cellRatio = Get-ContrastRatio $cellFg.Value.Color $cellBg.Value.Color
+        Assert ($rowRatio -ge 4.5) "DataGridRow IsSelected contrast too low: $([Math]::Round($rowRatio,2)) (fg=$($rowFg.Value.Color) bg=$($rowBg.Value.Color))"
+        Assert ($cellRatio -ge 4.5) "DataGridCell IsSelected contrast too low: $([Math]::Round($cellRatio,2)) (fg=$($cellFg.Value.Color) bg=$($cellBg.Value.Color))"
       } finally { $win.Close() }
     }
   }
