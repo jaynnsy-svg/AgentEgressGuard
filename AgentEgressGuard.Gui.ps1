@@ -1222,7 +1222,8 @@ function Init-ExitSelector {
   }
   $addedDynamic = $false
   try {
-    $pj = Get-ClashJson '/proxies'
+    $pxRaw = Invoke-ClashPipe 'GET' '/proxies' '' 2000
+    $pj = if ($pxRaw) { $pxRaw | ConvertFrom-Json } else { $null }
     if ($pj -and $pj.proxies) {
       foreach ($k in $pj.proxies.PSObject.Properties.Name) {
         $t = [string]$pj.proxies.$k.type
@@ -1475,7 +1476,8 @@ function Refresh-SettingsNodes {
   $excludeRe = '香港|HK|台湾|臺灣|TW|澳门|MO|剩余流量|套餐到期|距离下次重置|Emby|官网|群组|邀请|直连|DIRECT|REJECT'
   $added = $false
   try {
-    $pj = Get-ClashJson '/proxies'
+    $pxRaw = Invoke-ClashPipe 'GET' '/proxies' '' 2000
+    $pj = if ($pxRaw) { $pxRaw | ConvertFrom-Json } else { $null }
     if ($pj -and $pj.proxies) {
       foreach ($k in $pj.proxies.PSObject.Properties.Name) {
         $t = [string]$pj.proxies.$k.type
@@ -1716,7 +1718,7 @@ $sampleCode = {
   }
   $text = ''
   if (Test-Path $LogPath) {
-    $lines = @(Get-Content -LiteralPath $LogPath -Tail 300 -ErrorAction SilentlyContinue)
+    $lines = @(Get-Content -LiteralPath $LogPath -Tail 300 -Encoding UTF8 -ErrorAction SilentlyContinue)
     $text = ($lines | ForEach-Object { Format-GuardLogLine $_ $logFilter }) -join [Environment]::NewLine
   }
   $watch = Get-WatchProcess $watchScript
@@ -2168,6 +2170,8 @@ $btnSettingsApplyClash.Add_Click({
     $txtSettingsStatus.Text = '已保存并写入 Clash · ' + (Get-Date -Format 'HH:mm:ss')
     [System.Windows.MessageBox]::Show(($r -join [Environment]::NewLine), '写入 Clash 规则') | Out-Null
     Update-State
+  } catch [System.OperationCanceledException] {
+    $txtSettingsStatus.Text = '已取消，未写入 Clash · ' + (Get-Date -Format 'HH:mm:ss')
   } catch {
     $txtSettingsStatus.Text = '写入失败: ' + $_.Exception.Message
     [System.Windows.MessageBox]::Show($_.Exception.Message, '错误') | Out-Null
@@ -2218,7 +2222,12 @@ function Set-ProcessCnDirect([string]$procName, [int]$samplePid) {
       $hitRow = $r; break
     }
   }
+  $addedRow = $null
+  $prevEnabled = $null
+  $prevExit = $null
   if ($hitRow) {
+    $prevEnabled = $hitRow['启用']
+    $prevExit = $hitRow['指定出口']
     $hitRow['启用'] = $true
     $hitRow['指定出口'] = 'CN 直连'
   } else {
@@ -2230,14 +2239,22 @@ function Set-ProcessCnDirect([string]$procName, [int]$samplePid) {
       } catch { }
     }
     $dispName = [IO.Path]::GetFileNameWithoutExtension($procName)
-    [void]$table.Rows.Add($true, $dispName, $procName, 'CN 直连', '○ 检测中', '-', $fullPath, '国内直连防卡顿')
+    $addedRow = $table.Rows.Add($true, $dispName, $procName, 'CN 直连', '○ 检测中', '-', $fullPath, '国内直连防卡顿')
+  }
+  $rollbackRow = {
+    if ($addedRow) { $table.Rows.Remove($addedRow) }
+    elseif ($hitRow) { $hitRow['启用'] = $prevEnabled; $hitRow['指定出口'] = $prevExit }
+    Sync-Config -Draft
   }
   try {
     Sync-Config -Draft
     $r = Invoke-PanelApply Apply -WithFirewall:((Get-RuleCount) -gt 0)
     Update-State -ForceRules
     [System.Windows.MessageBox]::Show("已将 [$procName] 设为【CN 直连】并写入 Clash 规则。`n`n" + (($r | Select-Object -First 3) -join [Environment]::NewLine), '⚡ CN 直连') | Out-Null
+  } catch [System.OperationCanceledException] {
+    & $rollbackRow
   } catch {
+    & $rollbackRow
     [System.Windows.MessageBox]::Show($_.Exception.Message, '错误') | Out-Null
   }
 }
@@ -2585,13 +2602,19 @@ $btnSetExit.Add_Click({
     return
   }
   $appName = [string]$drv.Row['名称']
+  $prevExit = $drv.Row['指定出口']
   $drv.Row['指定出口'] = $targetVal
   try {
     Sync-Config -Draft
     $r = Invoke-PanelApply Apply -WithFirewall:((Get-RuleCount) -gt 0)
     Update-State -ForceRules
     [System.Windows.MessageBox]::Show("已将 [$appName] 的出口设置为: $targetVal`n`n" + (($r | Select-Object -First 4) -join [Environment]::NewLine), '设置软件出口') | Out-Null
+  } catch [System.OperationCanceledException] {
+    $drv.Row['指定出口'] = $prevExit
+    Sync-Config -Draft
   } catch {
+    $drv.Row['指定出口'] = $prevExit
+    Sync-Config -Draft
     [System.Windows.MessageBox]::Show($_.Exception.Message, '错误') | Out-Null
   }
 })
@@ -2633,6 +2656,7 @@ $btnClashOn.Add_Click({
     $r = Invoke-PanelApply Apply
     [System.Windows.MessageBox]::Show(($r -join [Environment]::NewLine) + [Environment]::NewLine + [Environment]::NewLine + "提醒：Clash 必须切到【规则】模式，Global 模式下 rules 不生效。", "写入 Clash 强规则") | Out-Null
     Update-State
+  } catch [System.OperationCanceledException] {
   } catch { [System.Windows.MessageBox]::Show($_.Exception.Message, "错误") | Out-Null }
 })
 
@@ -2641,6 +2665,7 @@ $btnClashOff.Add_Click({
     $r = Invoke-PanelApply Remove
     [System.Windows.MessageBox]::Show(($r -join [Environment]::NewLine), "移除 Clash 强规则") | Out-Null
     Update-State -ForceRules
+  } catch [System.OperationCanceledException] {
   } catch { [System.Windows.MessageBox]::Show($_.Exception.Message, "错误") | Out-Null }
 })
 
@@ -2650,6 +2675,7 @@ $btnRegionApply.Add_Click({
     $r = Invoke-PanelApply Apply
     [System.Windows.MessageBox]::Show(($r -join [Environment]::NewLine) + [Environment]::NewLine + [Environment]::NewLine + "只重写了候选列表，不会改你在 Clash 里选的节点。", "套用出口候选") | Out-Null
     Update-State
+  } catch [System.OperationCanceledException] {
   } catch { [System.Windows.MessageBox]::Show($_.Exception.Message, "错误") | Out-Null }
 })
 

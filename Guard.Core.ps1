@@ -43,15 +43,32 @@ function Get-DefaultConfig {
   }
 }
 
+$script:lastConfigCache = $null
+$script:lastConfigKey   = ''
+
 function Load-Config {
-  if (-not (Test-Path $script:ConfigPath)) {
+  if (-not (Test-Path -LiteralPath $script:ConfigPath)) {
     $c = Get-DefaultConfig
     Save-Config $c
+    $script:lastConfigCache = $c
     return $c
   }
+  $fi = $null
+  $key = ''
   try {
-    $raw = Get-Content -Raw -Path $script:ConfigPath -Encoding UTF8 | ConvertFrom-Json
+    $fi = Get-Item -LiteralPath $script:ConfigPath -ErrorAction Stop
+    $key = "$($script:ConfigPath)|$($fi.LastWriteTimeUtc.Ticks)|$($fi.Length)"
+    if ($script:lastConfigCache -and $script:lastConfigKey -eq $key) {
+      return $script:lastConfigCache
+    }
+  } catch { }
+  try {
+    $raw = Get-Content -Raw -LiteralPath $script:ConfigPath -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
   } catch {
+    if ($script:lastConfigCache) {
+      try { Write-GuardLog 'warn' ('配置读取失败，沿用上次有效配置: ' + $_.Exception.Message) } catch { }
+      return $script:lastConfigCache
+    }
     return Get-DefaultConfig
   }
   if (-not $raw.mode) { $raw | Add-Member -NotePropertyName mode -NotePropertyValue 'KillSwitch' -Force }
@@ -65,6 +82,8 @@ function Load-Config {
   }
   if (-not $raw.region) { $raw | Add-Member -NotePropertyName region -NotePropertyValue 'us' -Force }
   if (-not $raw.PSObject.Properties['egressNode']) { $raw | Add-Member -NotePropertyName egressNode -NotePropertyValue '' -Force }
+  $script:lastConfigCache = $raw
+  $script:lastConfigKey = $key
   return $raw
 }
 
@@ -93,7 +112,23 @@ function Save-Config($cfg) {
       note    = [string]$a.note
     }
   }
-  ($obj | ConvertTo-Json -Depth 6) | Set-Content -Path $script:ConfigPath -Encoding UTF8
+  $path = $script:ConfigPath
+  $dir = Split-Path -Parent $path
+  if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+  $temp = $path + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
+  try {
+    $json = $obj | ConvertTo-Json -Depth 6 -ErrorAction Stop
+    [IO.File]::WriteAllText($temp, $json, [Text.UTF8Encoding]::new($false))
+    if ([IO.File]::Exists($path)) {
+      $backup = $path + '.bak'
+      [IO.File]::Replace($temp, $path, $backup)
+    } else {
+      [IO.File]::Move($temp, $path)
+    }
+    $script:lastConfigKey = ''
+  } finally {
+    if ([IO.File]::Exists($temp)) { Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue }
+  }
 }
 
 function Write-GuardLog($level, $msg) {
@@ -103,7 +138,16 @@ function Write-GuardLog($level, $msg) {
     }
   } catch { }
   $rec = [ordered]@{ time = (Get-Date).ToUniversalTime().ToString('o'); level = $level; msg = $msg }
-  ($rec | ConvertTo-Json -Compress) | Add-Content -Path $script:LogPath -Encoding UTF8
+  $line = $rec | ConvertTo-Json -Compress
+  for ($attempt = 0; $attempt -lt 3; $attempt++) {
+    try {
+      Add-Content -Path $script:LogPath -Value $line -Encoding UTF8 -ErrorAction Stop
+      return
+    } catch [IO.IOException] {
+      if ($attempt -eq 2) { throw }
+      Start-Sleep -Milliseconds (30 * ($attempt + 1))
+    }
+  }
 }
 
 function Read-GuardStateFile($path) {
@@ -185,7 +229,7 @@ function Get-WatchProcess([string]$watchScript) {
   $pidFile = Get-WatchPidFile
   if (-not (Test-Path $pidFile)) { return $null }
   try {
-    try { $record = Get-Content -LiteralPath $pidFile -Raw | ConvertFrom-Json -ErrorAction Stop } catch { return }
+    try { $record = Get-Content -LiteralPath $pidFile -Raw -Encoding UTF8 | ConvertFrom-Json -ErrorAction Stop } catch { return }
     if (-not $record) { return }
     $legacy = $record -is [ValueType]
     $watchId = if ($legacy) { [int]$record } else { [int]$record.Id }
@@ -196,9 +240,9 @@ function Get-WatchProcess([string]$watchScript) {
     if ($proc.ProcessName -notin @('powershell', 'pwsh')) { return }
     if (-not $legacy -and $proc.StartTime.ToUniversalTime().Ticks -ne [long]$record.StartTicks) { return }
     $info = Get-CimInstance Win32_Process -Filter "ProcessId=$watchId" -ErrorAction Stop
-    $pattern = '(?i)\s-File\s+"' + [regex]::Escape($watchScript) + '"\s+-Watch\s*$'
+    $pattern = '(?i)\s-File\s+"?' + [regex]::Escape($watchScript) + '"?\s+-Watch\s*$'
     $cliScript = Join-Path (Split-Path -Parent $watchScript) 'guard-cli.ps1'
-    $cliPattern = '(?i)\s-File\s+"' + [regex]::Escape($cliScript) + '"\s+-Action\s+Watch(?:\s+-(?:Kill|Scheduled))*\s*$'
+    $cliPattern = '(?i)\s-File\s+"?' + [regex]::Escape($cliScript) + '"?\s+-Action\s+Watch(?:\s+-(?:Kill|Scheduled))*\s*$'
     if (($info.CommandLine -match $pattern -or $info.CommandLine -match $cliPattern) -and -not $proc.HasExited) { return $proc }
   } catch [Microsoft.PowerShell.Commands.ProcessCommandException] { return }
     catch [System.ArgumentException] { return }
@@ -487,19 +531,41 @@ function Get-TargetConns($apps) {
 }
 
 function Ensure-CnList([switch]$Force) {
-  if (-not $Force -and (Test-Path $script:CnList) -and ((Get-Item $script:CnList).Length -gt 10000)) { return }
+  if (-not $Force -and (Test-Path -LiteralPath $script:CnList) -and ((Get-Item -LiteralPath $script:CnList).Length -gt 10000)) { return }
   $urls = @(
     'https://raw.githubusercontent.com/17mon/china_ip_list/master/china_ip_list.txt',
     'https://raw.githubusercontent.com/gaoyifan/china-operator-ip/ip-lists/china.txt'
   )
+  $dir = Split-Path -Parent $script:CnList
+  if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
   foreach ($u in $urls) {
+    $temp = $script:CnList + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
     try {
       [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-      Invoke-WebRequest -Uri $u -OutFile $script:CnList -TimeoutSec 30 -UseBasicParsing
-      if ((Get-Item $script:CnList).Length -gt 10000) { return }
+      Invoke-WebRequest -Uri $u -OutFile $temp -TimeoutSec 30 -UseBasicParsing
+      if ((Test-Path -LiteralPath $temp) -and ((Get-Item -LiteralPath $temp).Length -gt 10000)) {
+        $validLines = 0
+        foreach ($ln in [IO.File]::ReadLines($temp)) {
+          if ($ln.Trim() -match '^\d{1,3}(?:\.\d{1,3}){3}(?:/\d{1,2})?$') {
+            $validLines++
+            if ($validLines -ge 100) { break }
+          }
+        }
+        if ($validLines -ge 100) {
+          if ([IO.File]::Exists($script:CnList)) {
+            [IO.File]::Replace($temp, $script:CnList, ($script:CnList + '.bak'))
+          } else {
+            [IO.File]::Move($temp, $script:CnList)
+          }
+          return
+        }
+      }
     } catch { }
+    finally {
+      if ([IO.File]::Exists($temp)) { Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue }
+    }
   }
-  if (-not (Test-Path $script:CnList)) { throw "CN 网段表不可用，请手动放到 $script:CnList" }
+  if (-not (Test-Path -LiteralPath $script:CnList)) { throw "CN 网段表不可用，请手动放到 $script:CnList" }
 }
 
 function ConvertTo-UInt32($ip) {
@@ -520,10 +586,27 @@ function Load-CnRanges {
     if ($null -eq $start) { continue }
     $bits = [int]$parts[1]
     if ($bits -lt 0 -or $bits -gt 32) { continue }
-    $size = [uint32]([math]::Pow(2, 32 - $bits))
-    $list.Add([pscustomobject]@{ Start = $start; End = [uint32]($start + $size - 1) })
+    $size = [uint64]([math]::Pow(2, 32 - $bits))
+    $endVal = [uint32]([math]::Min([uint64][uint32]::MaxValue, ([uint64]$start + $size - 1)))
+    $list.Add([pscustomobject]@{ Start = $start; End = $endVal })
   }
-  return ,@($list | Sort-Object -Property Start)
+  $sorted = @($list | Sort-Object -Property Start, End)
+  if ($sorted.Count -le 1) { return ,$sorted }
+  $merged = New-Object 'System.Collections.Generic.List[object]'
+  $curStart = [uint32]$sorted[0].Start
+  $curEnd   = [uint32]$sorted[0].End
+  for ($i = 1; $i -lt $sorted.Count; $i++) {
+    $r = $sorted[$i]
+    if ([uint64]$r.Start -le ([uint64]$curEnd + 1)) {
+      if ($r.End -gt $curEnd) { $curEnd = [uint32]$r.End }
+    } else {
+      $merged.Add([pscustomobject]@{ Start = $curStart; End = $curEnd })
+      $curStart = [uint32]$r.Start
+      $curEnd   = [uint32]$r.End
+    }
+  }
+  $merged.Add([pscustomobject]@{ Start = $curStart; End = $curEnd })
+  return ,($merged.ToArray())
 }
 
 function Test-CnIp([string]$ip, $ranges) {
@@ -949,7 +1032,7 @@ function Test-ClashProtectedRules($cfg, $rules, $proxies) {
         if (-not $leaf) { return $false }
         $node = $proxies.PSObject.Properties[$leaf]
         if (-not $node -or $node.Value.type -notin @('Shadowsocks','ShadowsocksR','Socks5','Http','Vmess','Vless','Trojan','Hysteria','Hysteria2','WireGuard','Tuic','SSH','Snell','AnyTLS','Mieru') -or
-            $leaf -match '香港|台湾|臺灣|澳门|(?i)\b(?:HK|TW|MO)\b') { return $false }
+            $leaf -match '香港|台湾|臺灣|澳门|(?i)\b(?:HK|TW|MO|Hong\s*Kong|Taiwan|Macau|Macao)\b') { return $false }
       }
       $protected.Remove($name)
       if (-not $protected.Count) { return $true }
@@ -983,7 +1066,7 @@ function Get-ClashChildPrefix($rules, $proxies, [string[]]$knownPaths) {
   $nodes = @($proxies.'AEG 专用出口'.all | Where-Object { $_ })
   if (-not $nodes.Count -or @($nodes | Where-Object {
     $proxies.$_.type -notin @('Shadowsocks','ShadowsocksR','Socks5','Http','Vmess','Vless','Trojan','Hysteria','Hysteria2','WireGuard','Tuic','SSH','Snell','AnyTLS','Mieru') -or
-      $_ -match '香港|台湾|臺灣|澳门|(?i)\b(?:HK|TW|MO)\b'
+      $_ -match '香港|台湾|臺灣|澳门|(?i)\b(?:HK|TW|MO|Hong\s*Kong|Taiwan|Macau|Macao)\b'
   }).Count) { $paths = @() }
   [pscustomobject]@{Count=$i;Paths=$paths}
 }
@@ -1140,7 +1223,7 @@ function Get-ClashHealth($cfg, [string[]]$childPaths = @()) {
       if (-not $process -and $conn.metadata.processPath) { $process = Split-Path -Leaf $conn.metadata.processPath }
       if (-not (Test-ManagedProcess $managedApps $process $conn.metadata.processPath) -and $conn.metadata.processPath -notin $childPaths) { continue }
       $exitNode = [string](@($conn.chains)[0])
-      if (-not $exitNode -or $exitNode -in @('DIRECT','PASS','COMPATIBLE') -or $exitNode -match '香港|台湾|臺灣|澳门|(?i)\b(?:HK|TW|MO)\b') {
+      if (-not $exitNode -or $exitNode -in @('DIRECT','PASS','COMPATIBLE') -or $exitNode -match '香港|台湾|臺灣|澳门|(?i)\b(?:HK|TW|MO|Hong\s*Kong|Taiwan|Macau|Macao)\b') {
         $leakConns += [pscustomobject]@{id=$conn.id;process=$process;host=$conn.metadata.host;exitNode=$exitNode}
       }
     }
@@ -1155,19 +1238,29 @@ function Get-ClashHealth($cfg, [string[]]$childPaths = @()) {
   }
 }
 
+$script:lastTripFailed = $false
+
 function Enable-KillSwitchTrip($cfg, [string]$reason, [switch]$SkipPipeClose) {
-  $paths = @(foreach ($app in $cfg.apps) {
-    if (-not (Test-ShouldEnforceApp $app)) { continue }
-    Resolve-AppPath $app
-    foreach ($proc in (Get-ManagedTargetProcs @($app))) {
+  $managedApps = @($cfg.apps | Where-Object { Test-ShouldEnforceApp $_ })
+  $unresolvedApps = @()
+  $paths = @(foreach ($app in $managedApps) {
+    $resolved = Resolve-AppPath $app
+    $procPaths = @(foreach ($proc in (Get-ManagedTargetProcs @($app))) {
       if ($proc.Path) { $proc.Path }
+    })
+    if ($resolved) { $resolved }
+    foreach ($pp in $procPaths) { $pp }
+    if (-not $resolved -and $procPaths.Count -eq 0) {
+      $unresolvedApps += ([string]$app.process)
     }
   })
   $paths += @(Get-GuardChildRules | Get-NetFirewallApplicationFilter | Select-Object -ExpandProperty Program -Unique)
+  $targetPaths = @($paths | Where-Object { $_ } | Sort-Object -Unique)
   $tripped = @()
   $newlyTripped = @()
+  $failedPaths = @()
   $activeTrips = @(Get-NetFirewallRule -PolicyStore ActiveStore -Group $script:Group -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like 'AEG TRIP *' })
-  foreach ($p in ($paths | Where-Object { $_ } | Sort-Object -Unique)) {
+  foreach ($p in $targetPaths) {
     try {
       $dname = 'AEG TRIP ' + $p
       $active = @($activeTrips | Where-Object {
@@ -1181,11 +1274,13 @@ function Enable-KillSwitchTrip($cfg, [string]$reason, [switch]$SkipPipeClose) {
         $newlyTripped += $p
       }
       $tripped += $p
-    } catch { Write-GuardLog 'error' "熔断失败：$p ($($_.Exception.Message))" }
+    } catch {
+      $failedPaths += $p
+      Write-GuardLog 'error' "熔断失败：$p ($($_.Exception.Message))"
+    }
   }
 
-  # 只掐断受管进程的 Clash 现有连接，绝不影响其它软件
-  $managedApps = @($cfg.apps | Where-Object { Test-ShouldEnforceApp $_ })
+  # 只掐断受管进程的 Clash 现有连接，绝不影响其它软件（即使路径未解析也按进程名兜底掐断）
   if (-not $SkipPipeClose -and $managedApps.Count -gt 0) {
     $cRaw = Invoke-ClashPipe 'GET' '/connections' '' 1500
     if ($cRaw) {
@@ -1194,7 +1289,7 @@ function Enable-KillSwitchTrip($cfg, [string]$reason, [switch]$SkipPipeClose) {
         foreach ($conn in $cj.connections) {
           $mp = [string]$conn.metadata.process
           if (-not $mp -and $conn.metadata.processPath) { $mp = Split-Path -Leaf $conn.metadata.processPath }
-          if ((Test-ManagedProcess $managedApps $mp $conn.metadata.processPath) -or $conn.metadata.processPath -in $paths) {
+          if ((Test-ManagedProcess $managedApps $mp $conn.metadata.processPath) -or $conn.metadata.processPath -in $targetPaths) {
             Close-ClashConnection ([string]$conn.id)
           }
         }
@@ -1202,13 +1297,22 @@ function Enable-KillSwitchTrip($cfg, [string]$reason, [switch]$SkipPipeClose) {
     }
   }
 
-  $tripKey = "$reason|$($tripped.Count)"
+  $partialFailure = ($failedPaths.Count -gt 0 -or $unresolvedApps.Count -gt 0)
+  $script:lastTripFailed = $partialFailure
+  if ($partialFailure) {
+    $detail = @()
+    if ($failedPaths.Count -gt 0) { $detail += ('规则失败=' + ($failedPaths -join ',')) }
+    if ($unresolvedApps.Count -gt 0) { $detail += ('路径未解析=' + ($unresolvedApps -join ',')) }
+    Write-GuardLog 'trip-failed' ("熔断覆盖不完整 ($reason)：成功=$($tripped.Count)/$($targetPaths.Count)；" + ($detail -join '；'))
+  }
+
+  $tripKey = "$reason|$($tripped.Count)|$partialFailure"
   if ($newlyTripped.Count -gt 0 -or $tripKey -ne $script:lastTripLogKey) {
-    Write-GuardLog 'trip' ("已触发全接口熔断断网 ($reason)，受管程序=$($tripped.Count)")
+    Write-GuardLog 'trip' ("已触发全接口熔断断网 ($reason)，受管程序=$($tripped.Count)/$($targetPaths.Count)")
     $script:lastTripLogKey = $tripKey
   }
   if ($cfg.kill) {
-    foreach ($pr in (Get-ManagedTargetProcs @($cfg.apps | Where-Object { Test-ShouldEnforceApp $_ }))) {
+    foreach ($pr in (Get-ManagedTargetProcs $managedApps)) {
       try { Stop-Process -Id $pr.Id -Force -ErrorAction Stop; Write-GuardLog 'kill' ('熔断杀进程 pid=' + $pr.Id + ' ' + $pr.Name) } catch { }
     }
   }
@@ -1219,6 +1323,7 @@ function Disable-KillSwitchTrip([switch]$KeepOutletTrips) {
   if ($tripRules.Count -gt 0) {
     $tripRules | Remove-NetFirewallRule -ErrorAction SilentlyContinue
     $script:lastTripLogKey = ''
+    $script:lastTripFailed = $false
     Write-GuardLog 'recover' ('已解除全接口熔断断网 (' + $tripRules.Count + ' 条)')
   }
 }
@@ -1361,6 +1466,8 @@ function Invoke-WatchLoop($cfg) {
   $childScanOk      = $false
   $lastStateSave    = [DateTime]::MinValue
   $lastNicSig       = $null
+  $nicLockOk        = $true
+  $nicFailStreak    = 0
   $lastFwOk         = $null
   $safeStreak       = 0
   $tripRecoveredAt  = $null
@@ -1472,6 +1579,8 @@ function Invoke-WatchLoop($cfg) {
           proxyAlive   = [bool]$health.proxyAlive
           fwOk         = if ($lastFw) { [bool]$lastFw.ok } else { $true }
           fwSummary    = if ($lastFw) { [string]$lastFw.summary } else { '' }
+          nicLockOk    = [bool]$nicLockOk
+          tripFailed   = [bool]$script:lastTripFailed
         })
       }
 
@@ -1538,9 +1647,18 @@ function Invoke-WatchLoop($cfg) {
             try {
               [void](Install-Rules $cfg2)
               $lastNicSig = $nicSig
+              $nicLockOk = $true
+              $nicFailStreak = 0
               Write-GuardLog 'nic-update' ('检测到网卡变化，已同步物理网卡硬锁: ' + ($nics -join ','))
               if ($wasTripped) { Enable-KillSwitchTrip $cfg2 '网卡变化后保持熔断' -SkipPipeClose:($lastHealth -and -not $lastHealth.pipeOk) }
-            } catch { }
+            } catch {
+              $nicLockOk = $false
+              $nicFailStreak++
+              Write-GuardLog 'nic-lock-failed' ('网卡变化后同步物理网卡硬锁失败: ' + $_.Exception.Message)
+              if ($nicFailStreak -ge 2) {
+                Enable-KillSwitchTrip $cfg2 '网卡变化后硬锁同步连续失败' -SkipPipeClose:($lastHealth -and -not $lastHealth.pipeOk)
+              }
+            }
           }
           # 运行中受管进程路径热补全（防 MSIX 升级漂移）
           foreach ($pr in (Get-ManagedTargetProcs @($cfg2.apps | Where-Object { Test-ShouldEnforceApp $_ }))) {
@@ -1550,7 +1668,9 @@ function Invoke-WatchLoop($cfg) {
                   Write-GuardLog 'path-update' ('检测到新路径进程并已锁定: ' + $pr.Path)
                 }
               }
-            } catch { }
+            } catch {
+              Write-GuardLog 'path-update-failed' ('新路径进程硬锁失败: ' + $pr.Path + ' (' + $_.Exception.Message + ')')
+            }
           }
         }
       }
@@ -1605,6 +1725,8 @@ function Invoke-WatchLoop($cfg) {
           proxyAlive   = if ($lastHealth) { [bool]$lastHealth.proxyAlive } else { (Test-ProxyAlive ([int]$cfg2.proxyPort) 300) }
           fwOk         = if ($lastFw) { [bool]$lastFw.ok } else { $true }
           fwSummary    = if ($lastFw) { [string]$lastFw.summary } else { '' }
+          nicLockOk    = [bool]$nicLockOk
+          tripFailed   = [bool]$script:lastTripFailed
         })
       }
     } catch { Write-GuardLog 'error' $_.Exception.Message }

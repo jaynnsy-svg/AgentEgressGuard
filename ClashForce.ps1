@@ -64,11 +64,11 @@ $ALL_START = @($RB,$GB,$AB,$AGB,$UB,$DB)
 $ALL_END   = @($RE,$GE,$AE,$AGE,$UE,$DE)
 
 $NON_LEAF_TYPES = @("Selector","URLTest","Fallback","LoadBalance","Direct","Reject","RejectDrop","Pass","Compatible")
-$EXCLUDE_NODE_RE = '香港|HK|台湾|臺灣|TW|澳门|MO|剩余流量|套餐到期|距离下次重置|Emby|官网|群组|邀请|直连|DIRECT|REJECT'
-$RE_US = '美国|USA|US\s|US\b|🇺🇸|United States|America'
-$RE_JP = '日本|JP|🇯🇵|Japan|Tokyo|Osaka'
-$RE_SG = '新加坡|SG|🇸🇬|Singapore'
-$RE_OTHER = '韩国|KR|🇰🇷|Korea|Seoul|英国|UK|🇬🇧|London|德国|DE|🇩🇪|Frankfurt'
+$EXCLUDE_NODE_RE = '香港|台湾|臺灣|澳门|(?i)\b(?:HK|TW|MO|Hong\s*Kong|Taiwan|Macau|Macao)\b|剩余流量|套餐到期|距离下次重置|Emby|官网|群组|邀请|直连|\b(?:DIRECT|REJECT)\b'
+$RE_US = '美国|(?-i:\b(?:USA|US)\b)|🇺🇸|United\s*States|America'
+$RE_JP = '日本|(?-i:\bJP\b)|🇯🇵|Japan|Tokyo|Osaka'
+$RE_SG = '新加坡|(?-i:\bSG\b)|🇸🇬|Singapore'
+$RE_OTHER = '韩国|(?-i:\bKR\b)|🇰🇷|Korea|Seoul|英国|(?-i:\bUK\b)|🇬🇧|London|德国|(?-i:\bDE\b)|🇩🇪|Frankfurt'
 
 function Invoke-Pipe([string]$method, [string]$path, [string]$json, [int]$readTimeoutMs = 5000) {
   $p = $null
@@ -747,7 +747,7 @@ function Apply-All([switch]$RemoveOnly) {
         $scriptEntry = [pscustomobject]@{Path=$scriptPath; Stage="$spPrefix.js"; Backup="$spPrefix.bak"; Hash=$origHash; Applied=$false; Changed=($origHash -ne $newHash); Existed=(Test-Path -LiteralPath $scriptPath)}
       }
     }
-    if ($ConfirmChanges -and -not (& $ConfirmChanges $files)) { throw '已取消，未写入 Clash。' }
+    if ($ConfirmChanges -and -not (& $ConfirmChanges $files)) { throw [System.OperationCanceledException]::new('已取消，未写入 Clash。') }
     if ((Get-CurrentProfile) -ne $prof) { throw '订阅已变化，请重新预览。' }
     if ($scriptEntry) {
       if ((Get-CurrentProfileScript) -ne $scriptEntry.Path) { throw '订阅扩展脚本路径已变化，请重新预览。' }
@@ -794,6 +794,7 @@ function Apply-All([switch]$RemoveOnly) {
       } catch { $errors += "脚本恢复失败，备份位于 $($scriptEntry.Backup): $_" }
     }
     if ($reloadAttempted -and -not $errors) { try { Reload-Config $rt } catch { $errors += "原配置已恢复到磁盘，重载失败: $_" } }
+    if ($_.Exception -is [System.OperationCanceledException] -and -not $errors) { throw }
     throw (($reason + ' ' + ($errors -join ' ')).Trim())
   } finally {
     $lock.Dispose()
