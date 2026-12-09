@@ -1350,6 +1350,20 @@ function Get-RealTimelineBuckets {
 function Refresh-HealthView {
   try {
     $checks = Get-PanelSnapshot
+    $liveFallbackNote = ''
+    if ([string]$checks['Watch'] -ne '监控中') {
+      # Watch 未运行时做一次只读实时探测，避免「重新全面体检」全显示待确认
+      $portAlive = Test-ProxyPort (Get-SafePort)
+      $checks['proxyAlive'] = if ($portAlive) { '通过' } else { '异常' }
+      $ch = Get-ClashHealth $cfg
+      $checks['pipeOk'] = if ($ch.pipeOk) { '通过' } else { '异常' }
+      $checks['tunActive'] = if ($ch.tunActive) { '通过' } else { '异常' }
+      $checks['rulesPresent'] = if ($ch.rulesPresent) { '通过' } else { '异常' }
+      $checks['规则模式'] = if ($ch.mode -eq 'rule') { '通过' } elseif ($ch.mode) { '异常' } else { '待确认' }
+      $fwCnt = Get-RuleCount
+      $checks['fwOk'] = if ($fwCnt -gt 0) { '通过' } else { '异常' }
+      $liveFallbackNote = '（Watch 未运行，当前为单次实时探测）'
+    }
     $meta = @{
       Watch          = @{ title='Watch 守护进程'; sub='后台进程存活与心跳监测' }
       proxyAlive     = @{ title='代理端口存活'; sub="本地代理端口 127.0.0.1:$($txtPort.Text)" }
@@ -1381,7 +1395,7 @@ function Refresh-HealthView {
     }
     $lstHealthChecks.ItemsSource = $items
     $txtHealthScore.Text = "$okCnt / $($items.Count) 项核心检查通过"
-    $txtHealthTime.Text = "上次检查: " + (Get-Date -Format 'HH:mm:ss')
+    $txtHealthTime.Text = "上次检查: " + (Get-Date -Format 'HH:mm:ss') + $liveFallbackNote
   } catch {
     $txtHealthScore.Text = "读取失败: $($_.Exception.Message)"
   }

@@ -36,6 +36,15 @@ if (Test-Path $vergeCfg) {
     }
   } catch { }
 }
+try {
+  $livePipes = @([IO.Directory]::GetFiles('\\.\pipe\') | ForEach-Object { [IO.Path]::GetFileName($_) })
+  if ($livePipes -notcontains $PIPE) {
+    $autoPipe = $livePipes | Where-Object { $_ -like 'verge-mihomo-production*' } | Select-Object -First 1
+    if (-not $autoPipe) { $autoPipe = $livePipes | Where-Object { $_ -eq 'verge-mihomo' } | Select-Object -First 1 }
+    if (-not $autoPipe) { $autoPipe = $livePipes | Where-Object { $_ -like 'verge-mihomo*' } | Select-Object -First 1 }
+    if ($autoPipe) { $PIPE = $autoPipe }
+  }
+} catch { }
 $toolCfg = Join-Path $env:LOCALAPPDATA "AgentEgressGuard\apps.json"
 $NL = [Environment]::NewLine
 

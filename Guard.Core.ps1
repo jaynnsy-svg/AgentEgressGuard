@@ -816,6 +816,18 @@ function Add-IpBlock([string]$ip, [string]$program) {
 }
 
 # ---- Clash Pipe 闭环监控与熔断 ----
+function Resolve-ActiveMihomoPipe([string]$configuredPipe) {
+  try {
+    $live = @([IO.Directory]::GetFiles('\\.\pipe\') | ForEach-Object { [IO.Path]::GetFileName($_) })
+    if ($configuredPipe -and ($live -contains $configuredPipe)) { return $configuredPipe }
+    $cand = $live | Where-Object { $_ -like 'verge-mihomo-production*' } | Select-Object -First 1
+    if (-not $cand) { $cand = $live | Where-Object { $_ -eq 'verge-mihomo' } | Select-Object -First 1 }
+    if (-not $cand) { $cand = $live | Where-Object { $_ -like 'verge-mihomo*' } | Select-Object -First 1 }
+    if ($cand) { return $cand }
+  } catch { }
+  return $configuredPipe
+}
+
 function Get-ClashPipeConfig {
   $base   = Join-Path $env:APPDATA 'io.github.clash-verge-rev.clash-verge-rev'
   $pipe   = 'verge-mihomo'
@@ -834,6 +846,7 @@ function Get-ClashPipeConfig {
       }
     } catch { }
   }
+  $pipe = Resolve-ActiveMihomoPipe $pipe
   return @{ base = $base; pipe = $pipe; secret = $secret }
 }
 

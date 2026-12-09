@@ -72,9 +72,9 @@
   if ($Confirm) {
     $okBtn.Visibility = 'Visible'
     $cancelBtn.Content = '取消'
-    $okBtn.Add_Click({ $script:__panelOk = $true; $win.Close() })
+    $okBtn.Add_Click({ param($s,$e) $script:__panelOk = $true; $w = [Windows.Window]::GetWindow($s); if ($w) { $w.Close() } })
   }
-  $cancelBtn.Add_Click({ $win.Close() })
+  $cancelBtn.Add_Click({ param($s,$e) $w = [Windows.Window]::GetWindow($s); if ($w) { $w.Close() } })
   $script:__panelOk = $false
   [void]$win.ShowDialog()
   if ($Confirm) { return [bool]$script:__panelOk }
