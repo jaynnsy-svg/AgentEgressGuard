@@ -783,14 +783,32 @@ function Invoke-Audit([switch]$Fix) {
 
 function Get-RuleCount { return @(Get-NetFirewallRule -Group $script:Group -ErrorAction SilentlyContinue).Count }
 
+function Invalidate-TripRuleCache {
+  $script:tripRuleCache = @{}
+  $script:tripRuleCacheAt = [DateTime]::MinValue
+}
+
 function Get-TripRuleCount([switch]$ExcludeOutlet) {
-  return @(Get-NetFirewallRule -Group $script:Group -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like 'AEG TRIP *' -and (-not $ExcludeOutlet -or $_.DisplayName -notlike 'AEG TRIP outlet *') }).Count
+  $now = [DateTime]::UtcNow
+  $k = [bool]$ExcludeOutlet
+  if ($script:tripRuleCache -and $script:tripRuleCacheAt -and
+      (($now - $script:tripRuleCacheAt).TotalSeconds -lt 3) -and
+      $script:tripRuleCache.ContainsKey($k)) {
+    return [int]$script:tripRuleCache[$k]
+  }
+  $allTrips = @(Get-NetFirewallRule -Group $script:Group -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like 'AEG TRIP *' })
+  if (-not $script:tripRuleCache) { $script:tripRuleCache = @{} }
+  $script:tripRuleCache[$false] = $allTrips.Count
+  $script:tripRuleCache[$true]  = @($allTrips | Where-Object { $_.DisplayName -notlike 'AEG TRIP outlet *' }).Count
+  $script:tripRuleCacheAt = $now
+  return [int]$script:tripRuleCache[$k]
 }
 
 function Clear-Rules {
   foreach ($grpName in @($script:Group, 'AgentEgressGuard-Hardening', 'AgentEgressGuard-Hardening-DNS', 'AgentEgressGuard-Hardening-Trip')) {
     Get-NetFirewallRule -Group $grpName -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue
   }
+  Invalidate-TripRuleCache
   $st = Load-GuardState
   if ($st) {
     $st.tripped = $false; $st.tripRules = 0; $st.tripReason = ''
@@ -913,31 +931,52 @@ function Resolve-ActiveMihomoPipe([string]$configuredPipe) {
 
 function Get-ClashPipeConfig {
   $base   = Join-Path $env:APPDATA 'io.github.clash-verge-rev.clash-verge-rev'
-  $pipe   = 'verge-mihomo'
-  $secret = 'set-your-secret'
   $vergeCfg = Join-Path $base 'config.yaml'
-  if (Test-Path $vergeCfg) {
+  $cfgKey = ''
+  if (Test-Path -LiteralPath $vergeCfg) {
     try {
-      foreach ($line in [IO.File]::ReadAllLines($vergeCfg, [Text.Encoding]::UTF8)) {
-        if ($line -match '^\s*external-controller-pipe:\s*(.+?)\s*$') {
-          $pv = $matches[1].Trim('"', "'", ' ')
-          if ($pv -match '([^\\]+)$') { $pipe = $matches[1] }
-        } elseif ($line -match '^\s*secret:\s*(.+?)\s*$') {
-          $sv = $matches[1].Trim('"', "'", ' ')
-          if ($sv) { $secret = $sv }
-        }
-      }
+      $fi = Get-Item -LiteralPath $vergeCfg -ErrorAction Stop
+      $cfgKey = "$base|$($fi.LastWriteTimeUtc.Ticks)|$($fi.Length)"
     } catch { }
+  } else {
+    $cfgKey = "$base|missing"
   }
-  $pipe = Resolve-ActiveMihomoPipe $pipe
-  return @{ base = $base; pipe = $pipe; secret = $secret }
+  $now = [DateTime]::UtcNow
+  if ($script:pipeCfgCache -and $script:pipeCfgKey -eq $cfgKey -and $script:pipeCfgAt -and (($now - $script:pipeCfgAt).TotalSeconds -lt 5)) {
+    return $script:pipeCfgCache
+  }
+  if (-not $script:pipeParsedCache -or $script:pipeParsedKey -ne $cfgKey) {
+    $pipe   = 'verge-mihomo'
+    $secret = 'set-your-secret'
+    if (Test-Path -LiteralPath $vergeCfg) {
+      try {
+        foreach ($line in [IO.File]::ReadAllLines($vergeCfg, [Text.Encoding]::UTF8)) {
+          if ($line -match '^\s*external-controller-pipe:\s*(.+?)\s*$') {
+            $pv = $matches[1].Trim('"', "'", ' ')
+            if ($pv -match '([^\\]+)$') { $pipe = $matches[1] }
+          } elseif ($line -match '^\s*secret:\s*(.+?)\s*$') {
+            $sv = $matches[1].Trim('"', "'", ' ')
+            if ($sv) { $secret = $sv }
+          }
+        }
+      } catch { }
+    }
+    $script:pipeParsedCache = @{ pipe = $pipe; secret = $secret }
+    $script:pipeParsedKey = $cfgKey
+  }
+  $resolvedPipe = Resolve-ActiveMihomoPipe $script:pipeParsedCache.pipe
+  $res = @{ base = $base; pipe = $resolvedPipe; secret = $script:pipeParsedCache.secret }
+  $script:pipeCfgCache = $res
+  $script:pipeCfgKey = $cfgKey
+  $script:pipeCfgAt = $now
+  return $res
 }
 
 function Invoke-ClashPipe([string]$method, [string]$path, [string]$json, [int]$readTimeoutMs = 0) {
   $pc = Get-ClashPipeConfig
   try {
     $p = [IO.Pipes.NamedPipeClientStream]::new('.', $pc.pipe, [IO.Pipes.PipeDirection]::InOut, [IO.Pipes.PipeOptions]::Asynchronous)
-    $p.Connect(1500)
+    $p.Connect(350)
     $crlf = [string]([char]13) + [string]([char]10)
     $head = $method + ' ' + $path + ' HTTP/1.0' + $crlf + 'Host: localhost' + $crlf + 'Authorization: Bearer ' + $pc.secret + $crlf
     $bodyBytes = New-Object byte[] 0
@@ -970,7 +1009,7 @@ function Invoke-ClashPipe([string]$method, [string]$path, [string]$json, [int]$r
     $idx2 = $raw.IndexOf([string]([char]10) + [string]([char]10))
     if ($idx2 -ge 0) { return $raw.Substring($idx2 + 2) }
     return $raw
-  } catch { return '' } finally { if ($responseBytes) { $responseBytes.Dispose() }; if ($p) { $p.Dispose() } }
+  } catch { $script:pipeCfgAt = [DateTime]::MinValue; return '' } finally { if ($responseBytes) { $responseBytes.Dispose() }; if ($p) { $p.Dispose() } }
 }
 
 function Close-ClashConnection([string]$id) {
@@ -1146,12 +1185,14 @@ function Update-ClashOutletTrips($cfg, $routes, $history, $health) {
     if ($reason) {
       if (-not $rules.Count) {
         New-NetFirewallRule -DisplayName $name -Group $script:Group -Direction Outbound -Program $path -Protocol Any -Action Block -Profile Any -ErrorAction Stop | Out-Null
+        if (Get-Command Invalidate-TripRuleCache -ErrorAction SilentlyContinue) { Invalidate-TripRuleCache }
         try { Write-GuardLog 'trip' "$($app.process) · $reason" | Out-Null } catch { }
       }
     } elseif ($rules.Count) {
       $count = if ($prior -and $prior.node -eq $node) { $prior.count + 1 } else { 1 }
       if ($count -ge 2) {
         $rules | Where-Object { ($_ | Get-NetFirewallApplicationFilter).Program -ieq $path } | Remove-NetFirewallRule -ErrorAction Stop
+        if (Get-Command Invalidate-TripRuleCache -ErrorAction SilentlyContinue) { Invalidate-TripRuleCache }
         $recovered = -not @(Get-NetFirewallRule -Group $script:Group -ErrorAction SilentlyContinue | Where-Object DisplayName -eq $name).Count
         if ($recovered) { try { Write-GuardLog 'recover' "$($app.process) · $node · 已自动解除出口熔断" | Out-Null } catch { } }
       }
@@ -1182,8 +1223,24 @@ function Get-ClashHealth($cfg, [string[]]$childPaths = @()) {
     $info = Invoke-ClashPipe 'GET' '/configs' '' 1500 | ConvertFrom-Json
     if ($info.mode) { $mode = [string]$info.mode }
     if ($mode -ne 'rule') { throw "Clash 未运行在规则模式 ($mode)" }
-    $proxies = (Invoke-ClashPipe 'GET' '/proxies' '' 1500 | ConvertFrom-Json).proxies
-    $rules = (Invoke-ClashPipe 'GET' '/rules' '' 1500 | ConvertFrom-Json).rules
+    $proxiesRaw = Invoke-ClashPipe 'GET' '/proxies' '' 1500
+    $rulesRaw   = Invoke-ClashPipe 'GET' '/rules' '' 1500
+    if (-not $script:clashJsonCache) { $script:clashJsonCache = @{} }
+    $getCachedJson = {
+      param([string]$cacheKey, [string]$rawText)
+      if (-not $rawText) { return $null }
+      $sha = [Security.Cryptography.SHA256]::Create()
+      try {
+        $sig = "$($rawText.Length):" + [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($rawText)))
+      } finally { $sha.Dispose() }
+      $entry = $script:clashJsonCache[$cacheKey]
+      if ($entry -and $entry.sig -eq $sig) { return $entry.obj }
+      $parsed = $rawText | ConvertFrom-Json
+      $script:clashJsonCache[$cacheKey] = @{ sig = $sig; obj = $parsed }
+      return $parsed
+    }
+    $proxies = (& $getCachedJson 'proxies' $proxiesRaw).proxies
+    $rules   = (& $getCachedJson 'rules' $rulesRaw).rules
     if (-not $childPaths.Count) {
       $childPaths = @(Get-GuardChildRules | Get-NetFirewallApplicationFilter | Select-Object -ExpandProperty Program -Unique)
     }
@@ -1279,6 +1336,7 @@ function Enable-KillSwitchTrip($cfg, [string]$reason, [switch]$SkipPipeClose) {
       Write-GuardLog 'error' "熔断失败：$p ($($_.Exception.Message))"
     }
   }
+  if ($newlyTripped.Count -gt 0 -and (Get-Command Invalidate-TripRuleCache -ErrorAction SilentlyContinue)) { Invalidate-TripRuleCache }
 
   # 只掐断受管进程的 Clash 现有连接，绝不影响其它软件（即使路径未解析也按进程名兜底掐断）
   if (-not $SkipPipeClose -and $managedApps.Count -gt 0) {
@@ -1322,6 +1380,7 @@ function Disable-KillSwitchTrip([switch]$KeepOutletTrips) {
   $tripRules = @(Get-NetFirewallRule -Group $script:Group -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like 'AEG TRIP *' -and (-not $KeepOutletTrips -or $_.DisplayName -notlike 'AEG TRIP outlet *') })
   if ($tripRules.Count -gt 0) {
     $tripRules | Remove-NetFirewallRule -ErrorAction SilentlyContinue
+    if (Get-Command Invalidate-TripRuleCache -ErrorAction SilentlyContinue) { Invalidate-TripRuleCache }
     $script:lastTripLogKey = ''
     $script:lastTripFailed = $false
     Write-GuardLog 'recover' ('已解除全接口熔断断网 (' + $tripRules.Count + ' 条)')
@@ -1470,6 +1529,11 @@ function Invoke-WatchLoop($cfg) {
   $nicFailStreak    = 0
   $lastFwOk         = $null
   $safeStreak       = 0
+  $recoveryBase     = 2
+  $recoveryRequired = $recoveryBase
+  $lastRecoverUtc   = $null
+  $tripJitterCount  = 0
+  $inTripEpisode    = $false
   $tripRecoveredAt  = $null
   $outletHistory = @{}
   $outletStatus = ''
@@ -1477,6 +1541,50 @@ function Invoke-WatchLoop($cfg) {
   $lastHealth       = $null
   $lastFw           = Get-FirewallHealth
 
+  $coreScriptPath = Join-Path $script:HereDir 'Guard.Core.ps1'
+  $apData = $env:APPDATA
+  $initRunspace = {
+    param($rs, $corePath, $dataDir, $appDataDir)
+    $psInit = [powershell]::Create()
+    $psInit.Runspace = $rs
+    [void]$psInit.AddScript({
+      param($cp, $dd, $ad)
+      $env:APPDATA = $ad
+      . $cp
+      $script:DataDir    = $dd
+      $script:CnList     = Join-Path $dd 'cn-cidr.txt'
+      $script:LogPath    = Join-Path $dd 'egress.jsonl'
+      $script:ConfigPath = Join-Path $dd 'apps.json'
+      $script:StatePath  = Join-Path $dd 'state.json'
+    }).AddArgument($corePath).AddArgument($dataDir).AddArgument($appDataDir)
+    [void]$psInit.Invoke()
+    $psInit.Dispose()
+  }
+
+  $outletRunspace = [runspacefactory]::CreateRunspace()
+  $outletRunspace.Open()
+  & $initRunspace $outletRunspace $coreScriptPath $script:DataDir $apData
+  $outletPs = $null; $outletIar = $null; $outletInFlight = $false; $outletDiscarded = $false
+
+  $healthRunspace = [runspacefactory]::CreateRunspace()
+  $healthRunspace.Open()
+  & $initRunspace $healthRunspace $coreScriptPath $script:DataDir $apData
+  $healthPs = $null; $healthIar = $null; $healthInFlight = $false
+
+  $scanRunspace = [runspacefactory]::CreateRunspace()
+  $scanRunspace.Open()
+  & $initRunspace $scanRunspace $coreScriptPath $script:DataDir $apData
+  $scanPs = $null; $scanIar = $null; $scanInFlight = $false
+  $pendingChildForce = $false
+  $pendingNicForce = $false
+  $lastNicQueuedAt = ''
+  $procEventTimes = @{}
+
+  $proxyUp = $true
+  try { Register-ObjectEvent -InputObject ([Net.NetworkInformation.NetworkChange]) -EventName NetworkAddressChanged -SourceIdentifier 'AEG.NicChanged' -ErrorAction SilentlyContinue | Out-Null } catch { }
+  try { Register-CimIndicationEvent -ClassName Win32_ProcessStartTrace -SourceIdentifier 'AEG.ProcStart' -ErrorAction Stop | Out-Null } catch { }
+
+  try {
   while ($true) {
     $sleepMs = [int]$cfg.intervalMs
     try {
@@ -1484,9 +1592,50 @@ function Invoke-WatchLoop($cfg) {
       if ($cfg2.intervalMs -ge 100) { $sleepMs = [int]$cfg2.intervalMs }
       $now = Get-Date
 
+      $nicEvents = @(Get-Event -SourceIdentifier 'AEG.NicChanged' -ErrorAction SilentlyContinue)
+      $nicEventDirty = ($nicEvents.Count -gt 0)
+      if ($nicEventDirty) {
+        $lastNicQueuedAt = $nicEvents[-1].TimeGenerated.ToUniversalTime().ToString('o')
+        $nicEvents | Remove-Event -ErrorAction SilentlyContinue
+        Write-GuardLog 'nic-event' ("收到系统网卡变更事件，立即进入硬锁同步 queuedAt=$lastNicQueuedAt")
+      }
+
+      $procEvents = @(Get-Event -SourceIdentifier 'AEG.ProcStart' -ErrorAction SilentlyContinue)
+      $procEventDirty = ($procEvents.Count -gt 0)
+      if ($procEventDirty) {
+        foreach ($pev in $procEvents) {
+          try {
+            $evPid = [int]$pev.SourceEventArgs.NewEvent.ProcessID
+            if ($evPid -gt 0) { $procEventTimes[$evPid] = $pev.TimeGenerated.ToUniversalTime().ToString('o') }
+          } catch { }
+        }
+        $procEvents | Remove-Event -ErrorAction SilentlyContinue
+      }
+
+      if ($outletInFlight -and $outletIar.IsCompleted) {
+        try {
+          $probeRes = $outletPs.EndInvoke($outletIar)
+          if (-not $outletDiscarded -and $probeRes -and $probeRes.Count -gt 0) {
+            $r0 = $probeRes[0]
+            if ($null -ne $r0.status) { $outletStatus = [string]$r0.status }
+            if ($r0.history -is [hashtable]) { $outletHistory = $r0.history }
+          }
+          Invalidate-TripRuleCache
+        } catch {
+          if (-not $outletDiscarded) { $outletStatus = '出口熔断规则操作失败：' + $_.Exception.Message }
+        } finally {
+          $outletPs.Dispose()
+          $outletPs = $null
+          $outletIar = $null
+          $outletInFlight = $false
+          $outletDiscarded = $false
+        }
+      }
+
       if ($cfg2.mode -eq 'KillSwitch' -and $cfg2.clashGuard) {
-        $proxyUp = Test-ProxyAlive ([int]$cfg2.proxyPort) 150
+        $proxyUp = Test-ProxyAlive ([int]$cfg2.proxyPort) 100
         if (-not $proxyUp -and -not $wasProxyDown) {
+          Write-GuardLog 'port-down' '检测到 Clash 本地代理端口已断开'
           Enable-KillSwitchTrip $cfg2 'Clash 本地代理端口已断开' -SkipPipeClose:($lastHealth -and -not $lastHealth.pipeOk)
           $safeStreak = 0
           # 若系统代理仍指向已断开的本地端口，自动关闭系统代理以免牵连未受管浏览器/软件
@@ -1501,9 +1650,34 @@ function Invoke-WatchLoop($cfg) {
         }
         $wasProxyDown = -not $proxyUp
       }
-      if ($cfg2.mode -eq 'KillSwitch' -and $cfg2.clashGuard -and (($now - $lastClashCheck).TotalSeconds -ge 1)) {
+
+      $health = $null
+      if ($healthInFlight -and $healthIar.IsCompleted) {
+        try {
+          $hRes = $healthPs.EndInvoke($healthIar)
+          if ($hRes -and $hRes.Count -gt 0) { $health = $hRes[0] }
+        } catch {
+          $health = $null
+        } finally {
+          $healthPs.Dispose()
+          $healthPs = $null
+          $healthIar = $null
+          $healthInFlight = $false
+        }
+      }
+      if ($cfg2.mode -eq 'KillSwitch' -and $cfg2.clashGuard -and -not $healthInFlight -and (($now - $lastClashCheck).TotalSeconds -ge 1)) {
         $lastClashCheck = $now
-        $health = Get-ClashHealth $cfg2
+        $healthPs = [powershell]::Create()
+        $healthPs.Runspace = $healthRunspace
+        [void]$healthPs.AddScript({
+          param($cfgArg)
+          Get-ClashHealth $cfgArg
+        }).AddArgument($cfg2)
+        $healthIar = $healthPs.BeginInvoke()
+        $healthInFlight = $true
+      }
+
+      if ($cfg2.mode -eq 'KillSwitch' -and $cfg2.clashGuard -and $health) {
         $lastHealth = $health
 
         foreach ($lc in $health.leakConns) {
@@ -1513,6 +1687,15 @@ function Invoke-WatchLoop($cfg) {
         $effectiveTripReason = if (-not $lastFw.ok) { $lastFw.summary } else { $health.tripReason }
         if (-not $proxyUp) { $effectiveTripReason = 'Clash 本地代理端口已断开' }
         if ($effectiveTripReason) {
+          if (-not $inTripEpisode) {
+            if ($lastRecoverUtc -is [datetime] -and ([DateTime]::UtcNow - $lastRecoverUtc).TotalSeconds -lt 120) {
+              $tripJitterCount = [Math]::Min(4, $tripJitterCount + 1)
+              $recoveryRequired = [Math]::Min(30, 2 * [int][Math]::Pow(2, $tripJitterCount))
+            } else {
+              $recoveryRequired = 2
+            }
+            $inTripEpisode = $true
+          }
           $safeStreak = 0
           $tripRecoveredAt = $null
           Enable-KillSwitchTrip $cfg2 $effectiveTripReason -SkipPipeClose:(-not $health.pipeOk)
@@ -1534,16 +1717,26 @@ function Invoke-WatchLoop($cfg) {
         }
 
         if (-not $effectiveTripReason) {
+          $reqChecks = if ($recoveryRequired -ge 2) { $recoveryRequired } else { 2 }
           if ((Get-TripRuleCount -ExcludeOutlet) -gt 0) {
             $safeStreak++
-            if ($safeStreak -ge 2) {
+            if ($safeStreak -ge $reqChecks) {
               Disable-KillSwitchTrip -KeepOutletTrips
-              if ((Get-TripRuleCount -ExcludeOutlet) -eq 0) { $tripRecoveredAt = (Get-Date).ToString('HH:mm:ss') }
+              if ((Get-TripRuleCount -ExcludeOutlet) -eq 0) {
+                $tripRecoveredAt = (Get-Date).ToString('HH:mm:ss')
+                $lastRecoverUtc = [DateTime]::UtcNow
+                $inTripEpisode = $false
+              }
               $safeStreak = 0
             }
           } else {
             $safeStreak = 0
             $script:lastTripLogKey = ''
+            $inTripEpisode = $false
+            if ($lastRecoverUtc -is [datetime] -and ([DateTime]::UtcNow - $lastRecoverUtc).TotalSeconds -ge 180) {
+              $tripJitterCount = 0
+              $recoveryRequired = 2
+            }
           }
         }
 
@@ -1551,10 +1744,24 @@ function Invoke-WatchLoop($cfg) {
           $outletHistory.Clear()
           $outletStatus = ''
           $lastOutletProbe = [DateTime]::MinValue
-        } elseif (($now - $lastOutletProbe).TotalSeconds -ge 30) {
+          if ($outletInFlight) { $outletDiscarded = $true }
+        } elseif (-not $outletInFlight -and (($now - $lastOutletProbe).TotalSeconds -ge 30)) {
           $lastOutletProbe = $now
-          try { $outletStatus = Update-ClashOutletTrips $cfg2 $health.outletRoutes $outletHistory $health }
-          catch { $outletStatus = '出口熔断规则操作失败：' + $_.Exception.Message }
+          $outletDiscarded = $false
+          $outletPs = [powershell]::Create()
+          $outletPs.Runspace = $outletRunspace
+          $histClone = @{}
+          foreach ($hk in $outletHistory.Keys) {
+            $hv = $outletHistory[$hk]
+            $histClone[$hk] = @{ node = $hv.node; count = $hv.count; recovered = $hv.recovered }
+          }
+          [void]$outletPs.AddScript({
+            param($cfgArg, $routesArg, $histArg, $healthArg)
+            $st = Update-ClashOutletTrips $cfgArg $routesArg $histArg $healthArg
+            [pscustomobject]@{ status = $st; history = $histArg }
+          }).AddArgument($cfg2).AddArgument($health.outletRoutes).AddArgument($histClone).AddArgument($health)
+          $outletIar = $outletPs.BeginInvoke()
+          $outletInFlight = $true
         }
         $tripCntAfter = Get-TripRuleCount
         Save-GuardState ([ordered]@{
@@ -1584,95 +1791,155 @@ function Invoke-WatchLoop($cfg) {
         })
       }
 
-      if ($cfg2.mode -eq 'KillSwitch' -and ($now - $lastChildCheck).TotalSeconds -ge 2) {
-        $lastChildCheck = $now
-        $childScanOk = $false
+      if ($scanInFlight -and $scanIar.IsCompleted) {
         try {
-          $processes = @(Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CreationDate,Name,ExecutablePath -ErrorAction Stop)
-          $coverage = Get-GuardChildCoverage $cfg2 $processes
-          # Keep previously learned paths protected while their process is stopped.
-          $known = @(Get-GuardChildRules | Get-NetFirewallApplicationFilter | Select-Object -ExpandProperty Program -Unique)
-          $activeChildPaths = @($coverage.Paths + ($known | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf }) | Sort-Object -Unique)
-          $coverage.Paths = @($coverage.Paths + $known | Sort-Object -Unique)
-          $allowed = if ($lastHealth -and $lastHealth.safe -and $proxyUp -and $lastFw.ok -and $cfg2.clashGuard) { @($lastHealth.childRoutes) }
-          $childBlocked = @(Sync-GuardChildBlocks $coverage $allowed @(Get-NonTunInterfaceAliases))
-          $scriptText = Get-ProfileScriptText
-          if ($lastHealth -and $lastHealth.safe -and $proxyUp -and $lastFw.ok) {
-            $retired = @(Remove-RetiredChildRules $activeChildPaths $lastHealth.liveRules $scriptText $lastHealth.safe)
-            if ($retired.Count) {
-              $childBlocked = @($childBlocked | Where-Object { $_ -notin $retired })
+          $sRes = $scanPs.EndInvoke($scanIar)
+          if ($sRes -and $sRes.Count -gt 0) {
+            $sr = $sRes[0]
+            if ($sr.didChild) {
+              $childScanOk = [bool]$sr.childScanOk
+              $childBlocked = @($sr.childBlocked)
+              $childUncovered = @($sr.childUncovered)
+              $childBlockFailed = @($sr.childBlockFailed)
+              $childUncoveredExternal = @($sr.childUncoveredExternal)
+              if ($sr.didChildRouteSync) { $lastChildRouteSync = $now }
+              $newLocked = @($sr.newChildDetails | Where-Object { $_ })
+              foreach ($nl in $newLocked) {
+                Write-GuardLog 'child-lock' ("新子进程已落锁: $($nl.path) pid=$($nl.pid) queuedAt=$($nl.queuedAt) syncEnterAt=$($sr.syncEnterAt)")
+              }
             }
-          }
-          if ($cfg2.clashGuard -and $lastHealth -and $lastHealth.safe -and $lastHealth.mode -ieq 'rule' -and
-              (Test-ChildRouteSyncNeeded $activeChildPaths $known $lastHealth.childRoutes $scriptText) -and
-              (($now - $lastChildRouteSync).TotalSeconds -ge 30)) {
-            $lastChildRouteSync = $now
-            $cfScript = Join-Path $script:HereDir 'ClashForce.ps1'
-            if (Test-Path $cfScript) {
-              try {
-                $reg = if ($cfg2.region) { [string]$cfg2.region } else { 'us' }
-                $cfOut = & $cfScript -Action Apply -Region $reg 2>&1
-                Write-GuardLog 'child-route-sync' ('自动同步助手 Clash 路由: ' + (($cfOut | Select-Object -First 3) -join ' | '))
-              } catch {
-                Write-GuardLog 'error' ('自动同步助手 Clash 路由失败: ' + $_.Exception.Message)
+            if ($sr.didDynamic) {
+              $lastFw = $sr.fw
+              $lastFwOk = [bool]$sr.fw.ok
+              $lastNicSig = [string]$sr.nicSig
+              $nicLockOk = [bool]$sr.nicLockOk
+              $nicFailStreak = [int]$sr.nicFailStreak
+              if ($sr.needTripReason) {
+                Enable-KillSwitchTrip $cfg2 ([string]$sr.needTripReason) -SkipPipeClose:($lastHealth -and -not $lastHealth.pipeOk)
               }
             }
           }
-          $failedPrivate = @($coverage.Paths | Where-Object { $_ -notin $childBlocked -and $_ -in $activeChildPaths } | ForEach-Object { Split-Path -Leaf $_ })
-          $childBlockFailed = $failedPrivate
-          $childUncovered = @($coverage.Shared) + $failedPrivate
-          $childTcpConns = @(Get-GuardChildTcpConnections)
-          $childUncoveredExternal = @(Get-UncoveredChildExternalNames $coverage $childTcpConns)
-          $childScanOk = $true
         } catch {
-          Write-GuardLog 'error' ('无法检查 AI 子进程：' + $_.Exception.Message)
+          Write-GuardLog 'error' ('后台扫描异常：' + $_.Exception.Message)
+        } finally {
+          $scanPs.Dispose(); $scanPs = $null; $scanIar = $null; $scanInFlight = $false
         }
       }
 
-      # 每 5 秒：动态网卡 / MSIX 路径漂移 / 防火墙健康检查
-      if (($now - $lastDynamicCheck).TotalSeconds -ge 5) {
-        $lastDynamicCheck = $now
-        $fw = Get-FirewallHealth
-        $lastFw = $fw
-        if ($null -ne $lastFwOk -and $fw.ok -ne $lastFwOk) {
-          Write-GuardLog 'firewall' $fw.summary
-        }
-        $lastFwOk = $fw.ok
+      if ($procEventDirty) { $pendingChildForce = $true }
+      if ($nicEventDirty) { $pendingNicForce = $true }
+      $needChildScan = ($cfg2.mode -eq 'KillSwitch' -and ($pendingChildForce -or ($now - $lastChildCheck).TotalSeconds -ge 2))
+      $needDynScan   = ($pendingNicForce -or ($now - $lastDynamicCheck).TotalSeconds -ge 5)
 
-        if ($cfg2.mode -eq 'KillSwitch') {
-          $nics = @(Get-NonTunInterfaceAliases)
-          $nicSig = Get-NicLockSignature $nics
-          if ($nicSig -and $nicSig -ne $lastNicSig) {
-            $wasTripped = ((Get-TripRuleCount) -gt 0)
-            try {
-              [void](Install-Rules $cfg2)
-              $lastNicSig = $nicSig
-              $nicLockOk = $true
-              $nicFailStreak = 0
-              Write-GuardLog 'nic-update' ('检测到网卡变化，已同步物理网卡硬锁: ' + ($nics -join ','))
-              if ($wasTripped) { Enable-KillSwitchTrip $cfg2 '网卡变化后保持熔断' -SkipPipeClose:($lastHealth -and -not $lastHealth.pipeOk) }
-            } catch {
-              $nicLockOk = $false
-              $nicFailStreak++
-              Write-GuardLog 'nic-lock-failed' ('网卡变化后同步物理网卡硬锁失败: ' + $_.Exception.Message)
-              if ($nicFailStreak -ge 2) {
-                Enable-KillSwitchTrip $cfg2 '网卡变化后硬锁同步连续失败' -SkipPipeClose:($lastHealth -and -not $lastHealth.pipeOk)
-              }
-            }
+      if (-not $scanInFlight -and ($needChildScan -or $needDynScan)) {
+        $procMapSnap = @{}
+        if ($needChildScan) {
+          $lastChildCheck = $now
+          $pendingChildForce = $false
+          foreach ($pk in @($procEventTimes.Keys)) { $procMapSnap[$pk] = $procEventTimes[$pk] }
+          $procEventTimes.Clear()
+        }
+        if ($needDynScan)   { $lastDynamicCheck = $now; $pendingNicForce = $false }
+        $scanPs = [powershell]::Create()
+        $scanPs.Runspace = $scanRunspace
+        [void]$scanPs.AddScript({
+          param($cfgArg, $doChild, $doDyn, $lastHealthArg, $proxyUpArg, $lastFwArg, $lastFwOkArg, $lastNicSigArg, $nicFailArg, $lastRouteSyncArg, $nowArg, $procMapArg)
+          $out = [ordered]@{
+            didChild = $false; childScanOk = $false; childBlocked = @(); newChildDetails = @(); syncEnterAt = ''; childUncovered = @(); childBlockFailed = @(); childUncoveredExternal = @(); didChildRouteSync = $false
+            didDynamic = $false; fw = $lastFwArg; nicSig = $lastNicSigArg; nicLockOk = $true; nicFailStreak = $nicFailArg; needTripReason = ''
           }
-          # 运行中受管进程路径热补全（防 MSIX 升级漂移）
-          foreach ($pr in (Get-ManagedTargetProcs @($cfg2.apps | Where-Object { Test-ShouldEnforceApp $_ }))) {
+          if ($doChild) {
+            $out.didChild = $true
+            $out.syncEnterAt = [DateTime]::UtcNow.ToString('o')
             try {
-              if ($pr.Path -and (Test-Path $pr.Path)) {
-                if (Add-ProgramNicLock $pr.Path $nics) {
-                  Write-GuardLog 'path-update' ('检测到新路径进程并已锁定: ' + $pr.Path)
+              $processes = @(Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CreationDate,Name,ExecutablePath -ErrorAction Stop)
+              $coverage = Get-GuardChildCoverage $cfgArg $processes
+              $known = @(Get-GuardChildRules | Get-NetFirewallApplicationFilter | Select-Object -ExpandProperty Program -Unique)
+              $activeChildPaths = @($coverage.Paths + ($known | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf }) | Sort-Object -Unique)
+              $coverage.Paths = @($coverage.Paths + $known | Sort-Object -Unique)
+              $allowed = if ($lastHealthArg -and $lastHealthArg.safe -and $proxyUpArg -and $lastFwArg.ok -and $cfgArg.clashGuard) { @($lastHealthArg.childRoutes) }
+              $cb = @(Sync-GuardChildBlocks $coverage $allowed @(Get-NonTunInterfaceAliases))
+              $newPaths = @($cb | Where-Object { $_ -notin $known })
+              $details = @()
+              foreach ($np in $newPaths) {
+                $matchProcs = @($processes | Where-Object { $_.ExecutablePath -ieq $np })
+                $mpid = if ($matchProcs.Count -gt 0) { [int]$matchProcs[-1].ProcessId } else { 0 }
+                $qat = if ($mpid -gt 0 -and $procMapArg -and $procMapArg.ContainsKey($mpid)) { [string]$procMapArg[$mpid] } else { '' }
+                $details += [pscustomobject]@{ path = $np; pid = $mpid; queuedAt = $qat }
+              }
+              $out.newChildDetails = $details
+              $scriptText = Get-ProfileScriptText
+              if ($lastHealthArg -and $lastHealthArg.safe -and $proxyUpArg -and $lastFwArg.ok) {
+                $retired = @(Remove-RetiredChildRules $activeChildPaths $lastHealthArg.liveRules $scriptText $lastHealthArg.safe)
+                if ($retired.Count) { $cb = @($cb | Where-Object { $_ -notin $retired }) }
+              }
+              if ($cfgArg.clashGuard -and $lastHealthArg -and $lastHealthArg.safe -and $lastHealthArg.mode -ieq 'rule' -and
+                  (Test-ChildRouteSyncNeeded $activeChildPaths $known $lastHealthArg.childRoutes $scriptText) -and
+                  (($nowArg - $lastRouteSyncArg).TotalSeconds -ge 30)) {
+                $out.didChildRouteSync = $true
+                $cfScript = Join-Path $script:HereDir 'ClashForce.ps1'
+                if (Test-Path $cfScript) {
+                  try {
+                    $reg = if ($cfgArg.region) { [string]$cfgArg.region } else { 'us' }
+                    $cfOut = & $cfScript -Action Apply -Region $reg 2>&1
+                    Write-GuardLog 'child-route-sync' ('自动同步助手 Clash 路由: ' + (($cfOut | Select-Object -First 3) -join ' | '))
+                  } catch {
+                    Write-GuardLog 'error' ('自动同步助手 Clash 路由失败: ' + $_.Exception.Message)
+                  }
                 }
               }
+              $failedPrivate = @($coverage.Paths | Where-Object { $_ -notin $cb -and $_ -in $activeChildPaths } | ForEach-Object { Split-Path -Leaf $_ })
+              $out.childBlocked = $cb
+              $out.childBlockFailed = $failedPrivate
+              $out.childUncovered = @($coverage.Shared) + $failedPrivate
+              $childTcpConns = @(Get-GuardChildTcpConnections)
+              $out.childUncoveredExternal = @(Get-UncoveredChildExternalNames $coverage $childTcpConns)
+              $out.childScanOk = $true
             } catch {
-              Write-GuardLog 'path-update-failed' ('新路径进程硬锁失败: ' + $pr.Path + ' (' + $_.Exception.Message + ')')
+              Write-GuardLog 'error' ('无法检查 AI 子进程：' + $_.Exception.Message)
             }
           }
-        }
+          if ($doDyn) {
+            $out.didDynamic = $true
+            $fw = Get-FirewallHealth
+            $out.fw = $fw
+            if ($null -ne $lastFwOkArg -and $fw.ok -ne $lastFwOkArg) { Write-GuardLog 'firewall' $fw.summary }
+            if ($cfgArg.mode -eq 'KillSwitch') {
+              $nics = @(Get-NonTunInterfaceAliases)
+              $nicSig = Get-NicLockSignature $nics
+              if ($nicSig -and $nicSig -ne $lastNicSigArg) {
+                $wasTripped = ((Get-TripRuleCount) -gt 0)
+                try {
+                  [void](Install-Rules $cfgArg)
+                  $out.nicSig = $nicSig
+                  $out.nicLockOk = $true
+                  $out.nicFailStreak = 0
+                  Write-GuardLog 'nic-update' ('检测到网卡变化，已同步物理网卡硬锁: ' + ($nics -join ','))
+                  if ($wasTripped) { $out.needTripReason = '网卡变化后保持熔断' }
+                } catch {
+                  $out.nicLockOk = $false
+                  $out.nicFailStreak = $nicFailArg + 1
+                  Write-GuardLog 'nic-lock-failed' ('网卡变化后同步物理网卡硬锁失败: ' + $_.Exception.Message)
+                  if ($out.nicFailStreak -ge 2) { $out.needTripReason = '网卡变化后硬锁同步连续失败' }
+                }
+              }
+              foreach ($pr in (Get-ManagedTargetProcs @($cfgArg.apps | Where-Object { Test-ShouldEnforceApp $_ }))) {
+                try {
+                  if ($pr.Path -and (Test-Path $pr.Path)) {
+                    if (Add-ProgramNicLock $pr.Path $nics) {
+                      Write-GuardLog 'path-update' ('检测到新路径进程并已锁定: ' + $pr.Path)
+                    }
+                  }
+                } catch {
+                  Write-GuardLog 'path-update-failed' ('新路径进程硬锁失败: ' + $pr.Path + ' (' + $_.Exception.Message + ')')
+                }
+              }
+            }
+          }
+          [pscustomobject]$out
+        }).AddArgument($cfg2).AddArgument($needChildScan).AddArgument($needDynScan).AddArgument($lastHealth).AddArgument($proxyUp).AddArgument($lastFw).AddArgument($lastFwOk).AddArgument($lastNicSig).AddArgument($nicFailStreak).AddArgument($lastChildRouteSync).AddArgument($now).AddArgument($procMapSnap)
+        $scanIar = $scanPs.BeginInvoke()
+        $scanInFlight = $true
       }
 
       # Guard 模式下保留 CN 命中监测与封禁
@@ -1730,7 +1997,18 @@ function Invoke-WatchLoop($cfg) {
         })
       }
     } catch { Write-GuardLog 'error' $_.Exception.Message }
-    Start-Sleep -Milliseconds ([Math]::Max(100, $sleepMs))
+    $fastSleep = if ($cfg2 -and $cfg2.mode -eq 'KillSwitch' -and $cfg2.clashGuard) { [Math]::Min(150, [Math]::Max(80, $sleepMs)) } else { [Math]::Max(100, $sleepMs) }
+    Start-Sleep -Milliseconds $fastSleep
+  }
+  } finally {
+    Unregister-Event -SourceIdentifier 'AEG.NicChanged' -ErrorAction SilentlyContinue
+    Unregister-Event -SourceIdentifier 'AEG.ProcStart' -ErrorAction SilentlyContinue
+    if ($healthPs) { try { $healthPs.Dispose() } catch { } }
+    if ($healthRunspace) { try { $healthRunspace.Dispose() } catch { } }
+    if ($scanPs) { try { $scanPs.Dispose() } catch { } }
+    if ($scanRunspace) { try { $scanRunspace.Dispose() } catch { } }
+    if ($outletPs) { try { $outletPs.Dispose() } catch { } }
+    if ($outletRunspace) { try { $outletRunspace.Dispose() } catch { } }
   }
 }
 

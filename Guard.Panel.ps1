@@ -86,15 +86,22 @@ function Confirm-GuardDiff($files,$firewall,$action) {
   if($firewall){ $lines+='防火墙'; $lines+=$firewall }
   $i=0
   foreach($f in $files){
-    $label=@('当前订阅','运行配置')[$i++]
-    $old=[IO.File]::ReadAllLines($f.Path)
-    $new=[IO.File]::ReadAllLines($f.Stage)
-    $delta=@(Compare-Object -ReferenceObject $old -DifferenceObject $new -CaseSensitive)
+    $label=@('当前订阅','运行配置','订阅扩展脚本')[$i++]
+    if(-not $label){ $label = Split-Path -Leaf $f.Path }
+    $old=if(Test-Path -LiteralPath $f.Path){ @([IO.File]::ReadAllLines($f.Path)) }else{ @() }
+    $new=@([IO.File]::ReadAllLines($f.Stage))
+    $delta=if($old.Count -eq 0){
+      @($new | ForEach-Object { [pscustomobject]@{ InputObject = $_; SideIndicator = '=>' } })
+    }elseif($new.Count -eq 0){
+      @($old | ForEach-Object { [pscustomobject]@{ InputObject = $_; SideIndicator = '<=' } })
+    }else{
+      @(Compare-Object -ReferenceObject $old -DifferenceObject $new -CaseSensitive)
+    }
     $lines+="$label · 校验通过 · 新增 $(@($delta | Where-Object SideIndicator -eq '=>').Count) 行，删除 $(@($delta | Where-Object SideIndicator -eq '<=').Count) 行"
     if($f.Changed -and !$delta.Count){$lines+='顺序或换行发生变化'}
     foreach($d in $delta){
       $s=$d.InputObject.Trim()
-      if($s -match '^(-\s*[''"]?(PROCESS-NAME|PROCESS-PATH|DOMAIN(-SUFFIX)?|RULE-SET|AND|OR|MATCH),|# AEG-|-\s*name:\s*AEG)'){
+      if($s -match '^(-\s*[''"]?(PROCESS-NAME|PROCESS-PATH|DOMAIN(-SUFFIX)?|RULE-SET|AND|OR|MATCH),|# AEG-|-\s*name:\s*AEG|// AEG-|const AEG_)'){
         $lines+="$($d.SideIndicator) $s"
       }
     }

@@ -650,6 +650,16 @@ function Get-CoreExe {
       if ($cmd -match '^"([^"]+)"') { return $matches[1] }
     }
   } catch { }
+  $candidates = @(
+    (Join-Path $env:ProgramFiles 'Clash Verge\verge-mihomo.exe'),
+    (Join-Path $env:ProgramFiles 'Clash Verge\verge-mihomo-alpha.exe'),
+    (Join-Path ${env:ProgramFiles(x86)} 'Clash Verge\verge-mihomo.exe'),
+    (Join-Path $env:LOCALAPPDATA 'Programs\Clash Verge\verge-mihomo.exe'),
+    (Join-Path $env:LOCALAPPDATA 'Clash Verge\verge-mihomo.exe')
+  )
+  foreach ($c in $candidates) {
+    if ($c -and (Test-Path -LiteralPath $c -PathType Leaf)) { return $c }
+  }
   return $null
 }
 
@@ -709,7 +719,13 @@ function Apply-All([switch]$RemoveOnly) {
       $msg = Patch-File $f.Stage -RemoveOnly:$RemoveOnly -ChildPaths $childPaths -retiredChildPaths:$retiredChildPaths
       $f.Changed = (Get-ClashConfigHash $f.Stage) -ne $f.Hash
       $check = Test-Config $f.Stage
-      if ($check -ne 'ok') { throw "未通过配置校验: $path ($check)" }
+      if ($check -ne 'ok') {
+        if ($RemoveOnly -and $check -eq 'skip') {
+          Write-Warning "未找到 Clash 内核，已跳过校验并继续移除: $path"
+        } else {
+          throw "未通过配置校验: $path ($check)"
+        }
+      }
     }
     if (Get-Command Get-CurrentProfileScript -CommandType Function -ErrorAction SilentlyContinue) {
       $scriptPath = Get-CurrentProfileScript
@@ -747,7 +763,9 @@ function Apply-All([switch]$RemoveOnly) {
         $scriptEntry = [pscustomobject]@{Path=$scriptPath; Stage="$spPrefix.js"; Backup="$spPrefix.bak"; Hash=$origHash; Applied=$false; Changed=($origHash -ne $newHash); Existed=(Test-Path -LiteralPath $scriptPath)}
       }
     }
-    if ($ConfirmChanges -and -not (& $ConfirmChanges $files)) { throw [System.OperationCanceledException]::new('已取消，未写入 Clash。') }
+    $previewFiles = @($files)
+    if ($scriptEntry) { $previewFiles += $scriptEntry }
+    if ($ConfirmChanges -and -not (& $ConfirmChanges $previewFiles)) { throw [System.OperationCanceledException]::new('已取消，未写入 Clash。') }
     if ((Get-CurrentProfile) -ne $prof) { throw '订阅已变化，请重新预览。' }
     if ($scriptEntry) {
       if ((Get-CurrentProfileScript) -ne $scriptEntry.Path) { throw '订阅扩展脚本路径已变化，请重新预览。' }
@@ -771,9 +789,20 @@ function Apply-All([switch]$RemoveOnly) {
       $scriptEntry.Applied = $true
     }
     if ($ForceReload -or $files[-1].Changed) {
-      $reloadAttempted = $true
-      Reload-Config $rt
-      "配置已校验并重载: $msg"
+      if ($RemoveOnly -and ([IO.Directory]::GetFiles('\\.\pipe\') -notcontains $PIPE)) {
+        try {
+          $reloadAttempted = $true
+          Reload-Config $rt
+          "配置已校验并重载: $msg"
+        } catch {
+          $reloadAttempted = $false
+          "已移除磁盘规则（Clash 未运行，跳过热重载）: $msg"
+        }
+      } else {
+        $reloadAttempted = $true
+        Reload-Config $rt
+        "配置已校验并重载: $msg"
+      }
     } else {
       '运行配置内容一致，跳过重载'
     }
