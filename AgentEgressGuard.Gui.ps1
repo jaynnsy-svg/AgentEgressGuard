@@ -1805,6 +1805,7 @@ function Format-TripStatus($state) {
 }
 
 function Update-State([switch]$ForceRules) {
+  if (-not $script:sampler) { return }
   if ($ForceRules) { $script:forceSample = $true }
   if ($script:sampleTask) {
     if (-not $script:sampleTask.IsCompleted) { return }

@@ -114,7 +114,13 @@ function Invoke-PanelApply($action,[switch]$WithFirewall){
   $fw=if($WithFirewall){@(Set-GuardRules $cfg -Preview)}
   $panelAction=$action
   $confirm={param($stages) Confirm-GuardDiff $stages $fw $panelAction}
-  $result=& (Join-Path $here 'ClashForce.ps1') -Action $action -Anthropic -UdpGuard Process -Region (Get-RegionCode) -PendingConfig $cfg -ConfirmChanges $confirm
+  $pauseTimer=[bool]($timer -and $timer.IsEnabled)
+  if($pauseTimer){ $timer.Stop() }
+  try {
+    $result=& (Join-Path $here 'ClashForce.ps1') -Action $action -Anthropic -UdpGuard Process -Region (Get-RegionCode) -PendingConfig $cfg -ConfirmChanges $confirm
+  } finally {
+    if($pauseTimer){ $timer.Start() }
+  }
   if($action -eq 'Remove'){ $cfg.clashGuard=$false }
   Save-Config $cfg
   if($action -eq 'Remove'){ Disable-KillSwitchTrip }
